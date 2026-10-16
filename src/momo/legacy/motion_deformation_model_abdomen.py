@@ -33,9 +33,9 @@ import SimpleITK as sitk
 import cupy as cp
 import logging
 
-from simcbctgenerator.utils.config import MotionConfig
-from simcbctgenerator.motion.motion_deformation_model_thorax import MotionDeformationModelThorax
-from simcbctgenerator.motion.motion_deformation_model_pelvis import MotionDeformationModelPelvis
+from momo.legacy.timing import MotionTiming
+from momo.legacy.motion_deformation_model_thorax import MotionDeformationModelThorax
+from momo.legacy.motion_deformation_model_pelvis import MotionDeformationModelPelvis
 
 logger = logging.getLogger(__name__)
 
@@ -58,7 +58,7 @@ class MotionDeformationModelAbdomen:
         createDebugOutput: bool = False
 
     def __init__(self, params: "MotionDeformationModelAbdomen.ParamsMotionDeformation",
-                 motion_config: MotionConfig):
+                 motion_config: MotionTiming):
         self.params = params
         self.motion_config = motion_config
 

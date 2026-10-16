@@ -23,7 +23,7 @@ import cupy as cp
 from cupy.cuda import runtime
 from pathlib import Path
 
-CUDA_KERNEL_PATH = Path(__file__).parent.parent/'cuda_kernels'
+CUDA_KERNEL_PATH = Path(__file__).parent/'cuda_kernels'
 
 class ApplyMotionField():
     def __init__(self, volume : np.ndarray): #, motionField : np.ndarray):

@@ -20,11 +20,11 @@
 
 import numpy as np
 import cupy as cp
-from simcbctgenerator.dependencies.cucim_operation._distance_transform import distance_transform_edt
-from simcbctgenerator.motion.binary_operations_with_cupy import BinaryOperationsWithCupy
+from momo.legacy.cucim_operation._distance_transform import distance_transform_edt
+from momo.legacy.binary_operations_with_cupy import BinaryOperationsWithCupy
 from pathlib import Path
 
-CUDA_KERNEL_PATH = Path(__file__).parent.parent/'cuda_kernels'
+CUDA_KERNEL_PATH = Path(__file__).parent/'cuda_kernels'
 
 class IntegralVolume:
     @staticmethod

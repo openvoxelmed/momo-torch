@@ -1,0 +1,60 @@
+[project]
+name = "momo-torch"
+version = "0.1.0"
+description = "Differentiable, anatomy-conditioned motion models in PyTorch"
+readme = "README.md"
+requires-python = ">=3.13"
+license = { text = "Apache-2.0" }
+authors = [
+    { name = "Lukas Zimmermann" },
+    { name = "Michael Rauter" },
+]
+maintainers = [
+    { name = "Lukas Zimmermann", email = "lukas.a.zimmermann@meduniwien.ac.at" },
+]
+keywords = ["motion modeling", "deformable registration", "respiratory motion", "medical imaging", "inverse problems"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Science/Research",
+    "License :: OSI Approved :: Apache Software License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Scientific/Engineering :: Medical Science Apps.",
+    "Topic :: Scientific/Engineering :: Image Processing",
+]
+dependencies = [
+    "torch>=2.9",
+    "numpy>=2.0",
+]
+
+[project.optional-dependencies]
+sitk = [
+    "SimpleITK>=2.4",
+]
+legacy = [
+    "cupy-cuda12x>=13.4.1",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[dependency-groups]
+dev = [
+    "ruff>=0.11.4",
+    "pytest>=8.0.0",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/momo"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.uv.sources]
+torch = { index = "pytorch-cu128" }
+
+[[tool.uv.index]]
+name = "pytorch-cu128"
+url = "https://download.pytorch.org/whl/cu128"
+explicit = true

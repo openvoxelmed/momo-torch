@@ -5,7 +5,7 @@ import math
 import pytest
 import torch
 
-from simcbctgenerator.motion.differentiable import (
+from momo.differentiable import (
     DifferentiablePelvisMotion, FixedPelvisMotionGeometry, PelvisMotionInitialValues,
     MotionFitConfig, MotionLossWeights, anatomical_region_masks,
     fit_patient_motion, load_motion_checkpoint, save_motion_checkpoint,
@@ -104,7 +104,7 @@ def test_fixed_inputs_detached_and_bad_inputs_rejected():
         model(torch.empty(0))
     with pytest.raises(ValueError, match='physical lattice'):
         import SimpleITK as sitk
-        from simcbctgenerator.motion.differentiable import preprocess_pelvis_geometry
+        from momo.differentiable import preprocess_pelvis_geometry
         a, b = sitk.Image([3]*3, sitk.sitkFloat32), sitk.Image([3]*3, sitk.sitkUInt8)
         b.SetOrigin([1,0,0])
         preprocess_pelvis_geometry(a, b)

@@ -21,10 +21,10 @@
 import numpy as np
 import cupy as cp
 # from cucim.core.operations.morphology import distance_transform_edt
-from simcbctgenerator.dependencies.cucim_operation._distance_transform import distance_transform_edt
+from momo.legacy.cucim_operation._distance_transform import distance_transform_edt
 from pathlib import Path
 
-CUDA_KERNEL_PATH = Path(__file__).parent.parent/'cuda_kernels'
+CUDA_KERNEL_PATH = Path(__file__).parent/'cuda_kernels'
 
 class BinaryOperationsWithCupy():
     @staticmethod

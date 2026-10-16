@@ -1,9 +1,9 @@
 """Fit a deformed real thorax CT back to its reference using autograd.
 
 Run from the project root:
-    uv run --extra motion python examples/api_differentiable_motion_example.py
+    uv run --all-extras python examples/api_differentiable_motion_example.py
 
-Uses test/test_data/thorax/ct.mha and mask.mha (labels 1=heart, 2=aorta,
+Uses tests/test_data/thorax/ct.mha and mask.mha (labels 1=heart, 2=aorta,
 3=lung, 4=spine), as in the existing thorax workflow. CUDA is required for
 one-time legacy direction propagation. The PyTorch model can run on CPU or
 CUDA. A known deformation creates the moving CT; fitting uses image intensities
@@ -23,7 +23,7 @@ sys.path.insert(0, str(_project_root / "src"))
 import SimpleITK as sitk
 import torch
 
-from simcbctgenerator.motion.differentiable import (
+from momo.differentiable import (
     DifferentiableThoraxAbdomenMotion,
     MotionModelInitialValues,
     preprocess_fixed_geometry,
@@ -72,22 +72,15 @@ def prepare_model(
     ct: sitk.Image, masks: dict[str, sitk.Image], device: str
 ) -> DifferentiableThoraxAbdomenMotion:
     """Propagate patient-specific direction bases once, outside autograd."""
-    from simcbctgenerator.motion.motion_deformation_model_thorax import (
+    from momo.legacy.motion_deformation_model_thorax import (
         MotionDeformationModelThorax,
     )
-    from simcbctgenerator.utils.config import MotionConfig
+    from momo.legacy.timing import MotionTiming
 
     initial = MotionModelInitialValues()
     legacy = MotionDeformationModelThorax(
         MotionDeformationModelThorax.ParamsMotionDeformation(),
-        MotionConfig(
-            motion_type=MotionConfig.MotionType.THORAX,
-            amplitude_breathing=initial.si_amplitude_mm,
-            amplitude_heart=initial.heart_amplitude_mm,
-            frequency_breathing=20,
-            time_per_projection=0.18,
-            uncertainty=0.0,
-        ),
+        MotionTiming(frequency_breathing=20),
     )
     legacy.computeMotionDeformation(
         ct, masks, initial.si_amplitude_mm, initial.heart_amplitude_mm
@@ -180,10 +173,10 @@ def fit_ct_pair(
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "--ct", type=Path, default=_project_root / "test/test_data/thorax/ct.mha"
+        "--ct", type=Path, default=_project_root / "tests/test_data/thorax/ct.mha"
     )
     parser.add_argument(
-        "--labels", type=Path, default=_project_root / "test/test_data/thorax/mask.mha"
+        "--labels", type=Path, default=_project_root / "tests/test_data/thorax/mask.mha"
     )
     parser.add_argument(
         "--output-dir",

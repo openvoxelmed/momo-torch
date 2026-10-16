@@ -21,12 +21,12 @@
 import numpy as np
 import SimpleITK as sitk
 import cupy as cp
-from simcbctgenerator.utils.config import MotionConfig
-from simcbctgenerator.motion.binary_operations_with_cupy import BinaryOperationsWithCupy
-from simcbctgenerator.motion.custom_image_processing import DistanceTransformGPU, IntegralVolumeGPU, MotionFieldPropagation
+from momo.legacy.timing import MotionTiming
+from momo.legacy.binary_operations_with_cupy import BinaryOperationsWithCupy
+from momo.legacy.custom_image_processing import DistanceTransformGPU, IntegralVolumeGPU, MotionFieldPropagation
 from pathlib import Path
 
-CUDA_KERNEL_PATH = Path(__file__).parent.parent/'cuda_kernels'
+CUDA_KERNEL_PATH = Path(__file__).parent/'cuda_kernels'
 
 class MotionDeformationModelPelvis:
     class ParamsMotionDeformation:
@@ -48,7 +48,7 @@ class MotionDeformationModelPelvis:
         vectorBoostFactor = 1.1 # scale dot product of vectors to prevent shortening of (well aligned) vectors
         createDebugOutput: bool = False
 
-    def __init__(self, params: ParamsMotionDeformation, motion_config : MotionConfig):
+    def __init__(self, params: ParamsMotionDeformation, motion_config : MotionTiming):
         self.params = params
         self.motion_config = motion_config
         self.displacement_field = None

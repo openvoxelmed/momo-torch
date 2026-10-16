@@ -68,8 +68,8 @@ def preprocess_pelvis_geometry(volume, surrogate_mask, *, legacy_parameters=None
     import numpy as np
     import SimpleITK as sitk
 
-    from .motion_deformation_model_pelvis import MotionDeformationModelPelvis
-    from simcbctgenerator.utils.config import MotionConfig
+    from .legacy.motion_deformation_model_pelvis import MotionDeformationModelPelvis
+    from .legacy.timing import MotionTiming
 
     if volume.GetDimension() != 3 or surrogate_mask.GetDimension() != 3:
         raise ValueError('volume and surrogate must be 3D')
@@ -85,9 +85,7 @@ def preprocess_pelvis_geometry(volume, surrogate_mask, *, legacy_parameters=None
     )
     parameters.createDebugOutput = True
     legacy = MotionDeformationModelPelvis(
-        parameters, MotionConfig(motion_type=MotionConfig.MotionType.PELVIS,
-                                amplitude_breathing=5.0, frequency_breathing=20.0,
-                                time_per_projection=0.18, uncertainty=0.0),
+        parameters, MotionTiming(frequency_breathing=20.0),
     )
     # This argument affects legacy hard support; the retained geometry below
     # precedes that amplitude-dependent support, which this model replaces.

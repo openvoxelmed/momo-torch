@@ -10,11 +10,11 @@ from typing import Any
 import torch
 from torch import Tensor
 
-from simcbctgenerator.motion.differentiable_motion import (
+from momo.differentiable_motion import (
     DifferentiableThoraxAbdomenMotion,
 )
-from simcbctgenerator.motion.differentiable_pelvis import DifferentiablePelvisMotion
-from simcbctgenerator.motion.field_operations import (
+from momo.differentiable_pelvis import DifferentiablePelvisMotion
+from momo.field_operations import (
     bending_energy,
     jacobian_determinant,
 )

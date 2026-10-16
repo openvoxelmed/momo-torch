@@ -21,9 +21,9 @@
 import numpy as np
 import SimpleITK as sitk
 import cupy as cp
-from simcbctgenerator.utils.config import MotionConfig
-from simcbctgenerator.motion.binary_operations_with_cupy import BinaryOperationsWithCupy
-from simcbctgenerator.motion.custom_image_processing import DistanceTransformGPU, IntegralVolumeGPU, MotionFieldPropagation
+from momo.legacy.timing import MotionTiming
+from momo.legacy.binary_operations_with_cupy import BinaryOperationsWithCupy
+from momo.legacy.custom_image_processing import DistanceTransformGPU, IntegralVolumeGPU, MotionFieldPropagation
 from pathlib import Path
 
 CUDA_KERNEL_PATH = Path(__file__).parent/'cuda_kernels'
@@ -41,7 +41,7 @@ class MotionDeformationModelThorax:
         noDeformationBlendDistance = 10.0  # original value 10.0 (higher values give larger transition)
         createDebugOutput: bool = False
 
-    def __init__(self, params: ParamsMotionDeformation, motion_config: MotionConfig):
+    def __init__(self, params: ParamsMotionDeformation, motion_config: MotionTiming):
         self.params = params
         self.motion_config = motion_config
         self.displacement_field_heart = None

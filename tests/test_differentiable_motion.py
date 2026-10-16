@@ -10,20 +10,20 @@ from dataclasses import replace
 import pytest
 import torch
 
-from simcbctgenerator.motion.differentiable_motion import (
+from momo.differentiable_motion import (
     DifferentiableThoraxAbdomenMotion,
     FixedMotionGeometry,
     MotionModelInitialValues,
     preprocess_fixed_geometry,
 )
-from simcbctgenerator.motion.field_operations import (
+from momo.field_operations import (
     compose_displacements,
     displacement_gradient,
     invert_displacement,
     jacobian_determinant,
     warp_volume,
 )
-from simcbctgenerator.motion.motion_fitting import (
+from momo.motion_fitting import (
     MotionFitConfig,
     MotionLossWeights,
     anatomical_region_masks,
@@ -31,7 +31,7 @@ from simcbctgenerator.motion.motion_fitting import (
     load_motion_checkpoint,
     save_motion_checkpoint,
 )
-from simcbctgenerator.motion.motion_population import GaussianMotionPopulation
+from momo.motion_population import GaussianMotionPopulation
 
 
 def _geometry(shape: tuple[int, int, int] = (5, 6, 7)) -> FixedMotionGeometry:
@@ -319,7 +319,7 @@ def test_pytorch_resampler_matches_legacy_cuda_when_available() -> None:
         pytest.skip("CUDA device is unavailable")
     import numpy as np
 
-    from simcbctgenerator.motion.apply_motion_field import ApplyMotionField
+    from momo.legacy.apply_motion_field import ApplyMotionField
 
     rng = np.random.default_rng(7)
     volume = rng.normal(size=(5, 6, 7)).astype(np.float32)
@@ -352,7 +352,7 @@ def test_public_motion_import_does_not_load_simulation_dependencies() -> None:
             "-c",
             """
 import sys
-from simcbctgenerator.motion.differentiable import DifferentiableThoraxAbdomenMotion
+from momo.differentiable import DifferentiableThoraxAbdomenMotion
 assert not {'cupy', 'itk', 'SimpleITK'} & sys.modules.keys()
 """,
         ],

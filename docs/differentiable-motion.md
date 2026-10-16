@@ -6,23 +6,21 @@ The differentiable motion API separates patient-specific preprocessing from
 continuous optimization. Compute morphology, connected components, signed
 distance maps, and propagated anatomical direction fields once. Store them in
 `FixedMotionGeometry`, then optimize only `DifferentiableThoraxAbdomenMotion`.
-Install the PyTorch dependency with `pip install 'simcbctgenerator[motion]'`.
+Install with `pip install momo-torch`; preprocessing needs the `sitk` and `legacy` extras.
 The tensor API imports independently of the legacy CUDA simulation modules and
 works on CPU or CUDA. SimpleITK is loaded only when preprocessing image masks.
 
 For a runnable real-data example, use:
 
 ```bash
-uv run --extra motion python examples/api_differentiable_motion_example.py
+uv run --all-extras python examples/api_differentiable_motion_example.py
 ```
 
-It uses `test/test_data/thorax/ct.mha` and `mask.mha`, prepares direction bases
+It uses `tests/test_data/thorax/ct.mha` and `mask.mha`, prepares direction bases
 with the legacy CUDA propagation code, creates a deformed CT, and fits LR/AP/SI
 amplitudes from image intensities using autograd. It saves the moving CT
 resampled back into reference space, difference images, loss history, and
-known versus fitted amplitudes. See
-[examples](../../examples/README.md#differentiable-thorax-motion) for arguments
-and output paths.
+known versus fitted amplitudes.
 
 ## Conventions
 
@@ -53,7 +51,7 @@ inferior coordinate centered between the lung and bowel extents.
 ```python
 import torch
 
-from simcbctgenerator.motion.differentiable import (
+from momo.differentiable import (
     DifferentiableThoraxAbdomenMotion,
     FixedMotionGeometry,
     anatomical_region_masks,
