@@ -1,0 +1,58 @@
+"""Composable motion models that map time to displacement fields."""
+
+from collections.abc import Iterable
+
+import torch
+from torch import Tensor, nn
+
+
+class MotionModel(nn.Module):
+    """Maps time in seconds to forward displacement fields (D,H,W,3) or (T,D,H,W,3)."""
+
+    def forward(self, t: Tensor | float) -> Tensor:
+        raise NotImplementedError
+
+    def __add__(self, other: "MotionModel") -> "CompositeMotion":
+        return CompositeMotion([self, other])
+
+
+class DirectionalMotion(MotionModel):
+    """Fixed direction field scaled by an amplitude and a signal, zero at reference_time."""
+
+    def __init__(
+        self,
+        direction: Tensor,
+        amplitude_mm: Tensor | float | tuple[float, float, float],
+        signal: nn.Module,
+        reference_time: float = 0.0,
+    ) -> None:
+        super().__init__()
+        if direction.ndim != 4 or direction.shape[-1] != 3:
+            raise ValueError("direction must have shape (D,H,W,3)")
+        amplitude = torch.as_tensor(amplitude_mm, dtype=direction.dtype).clone()
+        if amplitude.shape not in ((), (3,)):
+            raise ValueError("amplitude_mm must be a scalar or one value per axis")
+        self.register_buffer("direction", direction.detach().clone())
+        self.amplitude_mm = nn.Parameter(amplitude)
+        self.signal = signal
+        self.reference_time = float(reference_time)
+        self.to(device=direction.device, dtype=direction.dtype)
+
+    def forward(self, t: Tensor | float) -> Tensor:
+        t = torch.as_tensor(t, dtype=self.direction.dtype, device=self.direction.device)
+        state = self.signal(t) - self.signal(t.new_tensor(self.reference_time))
+        return state[..., None, None, None, None] * (self.amplitude_mm * self.direction)
+
+
+class CompositeMotion(MotionModel):
+    """Sum of motion models defined on the same grid."""
+
+    def __init__(self, models: Iterable[MotionModel]) -> None:
+        super().__init__()
+        flat = []
+        for model in models:
+            flat.extend(model.models if isinstance(model, CompositeMotion) else [model])
+        self.models = nn.ModuleList(flat)
+
+    def forward(self, t: Tensor | float) -> Tensor:
+        return sum(model(t) for model in self.models)
