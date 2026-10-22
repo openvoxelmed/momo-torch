@@ -2,7 +2,9 @@
 
 from .differentiable import *  # noqa: F403
 from .differentiable import __all__ as _legacy_all
-from .motion import CompositeMotion, DirectionalMotion, MotionModel
+from .motion import CompositeMotion, DirectionalMotion, MotionModel, WeightedMotion
 from .signals import Periodic
 
-__all__ = ["MotionModel", "DirectionalMotion", "CompositeMotion", "Periodic", *_legacy_all]
+__all__ = [
+    "MotionModel", "DirectionalMotion", "CompositeMotion", "WeightedMotion", "Periodic", *_legacy_all
+]

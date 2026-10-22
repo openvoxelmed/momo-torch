@@ -15,6 +15,9 @@ class MotionModel(nn.Module):
     def __add__(self, other: "MotionModel") -> "CompositeMotion":
         return CompositeMotion([self, other])
 
+    def __mul__(self, weight: Tensor) -> "WeightedMotion":
+        return WeightedMotion(self, weight)
+
 
 class DirectionalMotion(MotionModel):
     """Fixed direction field scaled by an amplitude and a signal, zero at reference_time."""
@@ -56,3 +59,15 @@ class CompositeMotion(MotionModel):
 
     def forward(self, t: Tensor | float) -> Tensor:
         return sum(model(t) for model in self.models)
+
+
+class WeightedMotion(MotionModel):
+    """Motion model scaled voxel-wise by a fixed weight map broadcastable to (D,H,W)."""
+
+    def __init__(self, model: MotionModel, weight: Tensor) -> None:
+        super().__init__()
+        self.model = model
+        self.register_buffer("weight", weight.detach().clone())
+
+    def forward(self, t: Tensor | float) -> Tensor:
+        return self.model(t) * self.weight[..., None]

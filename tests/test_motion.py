@@ -3,7 +3,7 @@
 import pytest
 import torch
 
-from momo import CompositeMotion, DirectionalMotion, Periodic
+from momo import CompositeMotion, DirectionalMotion, Periodic, WeightedMotion
 
 
 def _direction(seed: int = 0) -> torch.Tensor:
@@ -69,3 +69,14 @@ def test_rejects_invalid_amplitude_and_period() -> None:
         DirectionalMotion(_direction(), (1.0, 2.0), Periodic(4.0))
     with pytest.raises(ValueError):
         Periodic(0.0)
+
+
+def test_weighted_motion_scales_voxelwise_and_blends() -> None:
+    lung = DirectionalMotion(_direction(0), 2.0, Periodic(4.0))
+    pelvis = DirectionalMotion(_direction(1), 3.0, Periodic(4.0))
+    weight = torch.rand(4, 1, 1, generator=torch.Generator().manual_seed(3))
+    blended = lung * weight + pelvis * (1 - weight)
+    t = torch.tensor([0.4, 2.5])
+    expected = lung(t) * weight[..., None] + pelvis(t) * (1 - weight[..., None])
+    assert isinstance(blended, CompositeMotion) and isinstance(blended.models[0], WeightedMotion)
+    assert torch.allclose(blended(t), expected)
