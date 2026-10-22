@@ -196,13 +196,15 @@ def thorax_motion(
     lung_support: float,
     heart_support: float,
     direction: Tensor | None = None,
+    reference_time: float | None = 0.0,
     parameters: ThoraxParameters | None = None,
 ) -> MotionModel:
     """Lung and heart motion, each with its own signal, held fixed at the spine."""
     f = thorax_fields(lung, heart, spine, spacing, lung_support=lung_support,
                       heart_support=heart_support, parameters=parameters)
-    lung_motion = DirectionalMotion(voxel_to_world(f["lung"], spacing, direction), 1.0, breathing)
-    heart_motion = DirectionalMotion(voxel_to_world(f["heart"], spacing, direction), 1.0, heartbeat)
+    lung_field, heart_field = (voxel_to_world(f[k], spacing, direction) for k in ("lung", "heart"))
+    lung_motion = DirectionalMotion(lung_field, 1.0, breathing, reference_time)
+    heart_motion = DirectionalMotion(heart_field, 1.0, heartbeat, reference_time)
     return (lung_motion + heart_motion) * f["mobility"]
 
 
@@ -214,12 +216,13 @@ def pelvis_motion(
     breathing: nn.Module,
     amplitude: float,
     direction: Tensor | None = None,
+    reference_time: float | None = 0.0,
     parameters: PelvisParameters | None = None,
 ) -> MotionModel:
     """Breathing motion around the surrogate, held fixed at bone and distant tissue."""
     f = pelvis_fields(ct, surrogate, spacing, amplitude=amplitude, parameters=parameters)
     basis = voxel_to_world(f["direction"] * f["weight"][..., None], spacing, direction)
-    return DirectionalMotion(basis, amplitude, breathing) * f["mobility"]
+    return DirectionalMotion(basis, amplitude, breathing, reference_time) * f["mobility"]
 
 
 def abdomen_motion(
@@ -235,11 +238,13 @@ def abdomen_motion(
     amplitude: float,
     heart_support: float,
     direction: Tensor | None = None,
+    reference_time: float | None = 0.0,
 ) -> MotionModel:
     """Thorax motion above the lung, pelvis motion below the bowel, blended between."""
     thorax = thorax_motion(lung, heart, spine, spacing, breathing=breathing, heartbeat=heartbeat,
-                           lung_support=amplitude, heart_support=heart_support, direction=direction)
+                           lung_support=amplitude, heart_support=heart_support, direction=direction,
+                           reference_time=reference_time)
     pelvis = pelvis_motion(ct, bowel, spacing, breathing=breathing, amplitude=amplitude,
-                           direction=direction)
+                           direction=direction, reference_time=reference_time)
     weight = abdomen_weight(lung, bowel)
     return thorax * weight + pelvis * (1 - weight)

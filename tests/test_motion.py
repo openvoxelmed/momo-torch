@@ -80,3 +80,10 @@ def test_weighted_motion_scales_voxelwise_and_blends() -> None:
     expected = lung(t) * weight[..., None] + pelvis(t) * (1 - weight[..., None])
     assert isinstance(blended, CompositeMotion) and isinstance(blended.models[0], WeightedMotion)
     assert torch.allclose(blended(t), expected)
+
+
+def test_without_reference_time_the_field_follows_the_signal() -> None:
+    motion = DirectionalMotion(_direction(), 2.0, Periodic(4.0, phase=0.1), reference_time=None)
+    t = torch.tensor([0.0, 1.3])
+    state = torch.sin(2 * torch.pi * (t / 4.0 + 0.1))
+    assert torch.allclose(motion(t), state[:, None, None, None, None] * 2.0 * _direction(), atol=1e-6)

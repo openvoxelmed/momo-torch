@@ -20,14 +20,17 @@ class MotionModel(nn.Module):
 
 
 class DirectionalMotion(MotionModel):
-    """Fixed direction field scaled by an amplitude and a signal, zero at reference_time."""
+    """Fixed direction field scaled by an amplitude and a signal, zero at reference_time.
+
+    With ``reference_time=None`` the field is zero where the signal is zero.
+    """
 
     def __init__(
         self,
         direction: Tensor,
         amplitude_mm: Tensor | float | tuple[float, float, float],
         signal: nn.Module,
-        reference_time: float = 0.0,
+        reference_time: float | None = 0.0,
     ) -> None:
         super().__init__()
         if direction.ndim != 4 or direction.shape[-1] != 3:
@@ -38,12 +41,14 @@ class DirectionalMotion(MotionModel):
         self.register_buffer("direction", direction.detach().clone())
         self.amplitude_mm = nn.Parameter(amplitude)
         self.signal = signal
-        self.reference_time = float(reference_time)
+        self.reference_time = None if reference_time is None else float(reference_time)
         self.to(device=direction.device, dtype=direction.dtype)
 
     def forward(self, t: Tensor | float) -> Tensor:
         t = torch.as_tensor(t, dtype=self.direction.dtype, device=self.direction.device)
-        state = self.signal(t) - self.signal(t.new_tensor(self.reference_time))
+        state = self.signal(t)
+        if self.reference_time is not None:
+            state = state - self.signal(t.new_tensor(self.reference_time))
         return state[..., None, None, None, None] * (self.amplitude_mm * self.direction)
 
 
