@@ -58,13 +58,16 @@ class ThoraxParameters:
     opening_radius: float = 3.0
     closing_radius: float = 21.0
     fixed_blend: float = 10.0
-    # Not in the legacy model. The trend is kept inside the lung and fades over
-    # this many mm outside it, so ribs and chest wall are not dragged along with
-    # the lung. None applies it wherever the lung field reaches (legacy).
-    lung_trend_blend: float | None = 5.0
-    # Not in the legacy model. Fraction of the lung motion left at the apex; it
-    # falls linearly from 1 at the lung base. 1.0 means no decay (legacy).
-    lung_apex_weight: float = 1.0
+    # The settings below are not in the legacy model; legacy_lung_field=True
+    # ignores them and reproduces the legacy lung field exactly.
+    legacy_lung_field: bool = False
+    # Outside the lung and heart only the trend's push along the lung surface
+    # normal is kept, blended in over this many mm. So ribs and chest wall are
+    # not dragged along the lung, while the liver still follows the diaphragm.
+    lung_trend_blend: float = 5.0
+    # Fraction of the lung motion left at the apex; it falls linearly from 1 at
+    # the lung base.
+    lung_apex_weight: float = 0.3
 
 
 def _organ_directions(mask, spacing, support, blend, min_gradient, p: ThoraxParameters):
@@ -98,11 +101,19 @@ def thorax_fields(
     heart_field = directions * weight[..., None]
     directions, weight = _organ_directions(lung, spacing, lung_support, p.lung_blend, p.min_gradient_lung, p)
     trend = torch.tensor(p.lung_trend, device=lung.device).expand_as(directions)
-    if p.lung_trend_blend is not None:
-        trend = trend * _fixed(lung, spacing, p.lung_trend_blend)[..., None]
-    lung_field = (directions + trend) * weight[..., None]
-    superior_is_last = direction is None or direction[2, 2] > 0
-    lung_field = lung_field * lung_height_weight(lung, p.lung_apex_weight, superior_is_last)[..., None]
+    if p.legacy_lung_field:
+        lung_field = (directions + trend) * weight[..., None]
+    else:
+        # The whole lung moves; the legacy ramp would fade motion out towards
+        # the lung centre. Outside the lung the ramp still fades it out.
+        weight = torch.where(lung, 1.0, weight)
+        normals = directions / directions.norm(dim=-1, keepdim=True).clamp_min(1e-6)
+        normal_trend = (trend * normals).sum(-1, keepdim=True) * normals
+        inside = _fixed(lung | heart, spacing, p.lung_trend_blend)[..., None]
+        trend = inside * trend + (1 - inside) * normal_trend
+        lung_field = (directions + trend) * weight[..., None]
+        superior_is_last = direction is None or direction[2, 2] > 0
+        lung_field = lung_field * lung_height_weight(lung, p.lung_apex_weight, superior_is_last)[..., None]
     mobility = 1 - _fixed(spine, spacing, p.fixed_blend)
     return {"lung": lung_field, "heart": heart_field, "mobility": mobility}
 

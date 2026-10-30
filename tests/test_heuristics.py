@@ -62,17 +62,23 @@ def test_abdomen_weight_ramps_between_lung_and_bowel() -> None:
     assert torch.allclose(heuristics.abdomen_weight(lung.flip(0), bowel.flip(0)).flatten(), expected)
 
 
-def test_lung_trend_stays_inside_the_lung() -> None:
-    lung, heart, spine = _thorax()
-    parameters = heuristics.ThoraxParameters(closing_radius=4.0, lung_trend=(0.0, 0.0, 1.0))
+def test_lung_moves_everywhere_inside_and_ribs_get_no_si_trend() -> None:
+    # The lung fills the left half of the volume, so outside it the surface
+    # normal is along x and the SI trend is purely tangential there.
+    shape = (12, 12, 32)
+    lung = torch.zeros(shape, dtype=torch.bool)
+    lung[:, :, :16] = True
+    heart = torch.zeros_like(lung)
+    heart[4:8, 4:8, 4:8] = True  # inside the lung, out of the way
+    spine = torch.zeros_like(lung)
+    spine[0, 0, -1] = True
+    parameters = heuristics.ThoraxParameters(closing_radius=4.0, lung_trend=(0.0, 0.0, 1.0), lung_apex_weight=1.0)
     fields = heuristics.thorax_fields(lung, heart, spine, (2.0, 2.0, 2.0), lung_support=3.0,
                                       heart_support=2.0, parameters=parameters)
-    no_trend = heuristics.thorax_fields(lung, heart, spine, (2.0, 2.0, 2.0), lung_support=3.0, heart_support=2.0,
-                                        parameters=heuristics.ThoraxParameters(closing_radius=4.0, lung_trend=(0.0, 0.0, 0.0)))
-    trend_part = fields["lung"] - no_trend["lung"]
-    far_outside = signed_distance(lung, (2.0, 2.0, 2.0)) < -parameters.lung_trend_blend
-    assert trend_part[lung].abs().max() > 0
-    assert (trend_part[far_outside] == 0).all()
+    si = fields["lung"][..., 2]
+    assert torch.allclose(si[:, :, :10], torch.ones(()))  # deep inside: full trend, no fade
+    outside = signed_distance(lung, (2.0, 2.0, 2.0)) < -parameters.lung_trend_blend
+    assert si[outside].abs().max() < 1e-3
 
 
 def test_lung_height_weight_falls_from_base_to_apex() -> None:
@@ -136,7 +142,7 @@ def test_thorax_matches_legacy(thorax_patient) -> None:
     legacy = MotionDeformationModelThorax(MotionDeformationModelThorax.ParamsMotionDeformation(), MotionTiming(20, 80))
     legacy.computeMotionDeformation(ct, masks, 10.0, 3.0)
     lung, heart, spine = (_cuda(masks[name]) > 0 for name in ("lung", "heart", "spine"))
-    legacy_parameters = heuristics.ThoraxParameters(lung_trend_blend=None)
+    legacy_parameters = heuristics.ThoraxParameters(legacy_lung_field=True)
     fields = heuristics.thorax_fields(lung, heart, spine, ct.GetSpacing(), lung_support=10.0, heart_support=3.0,
                                       parameters=legacy_parameters)
     _assert_equal(1 - legacy.no_deformation_cp, fields["mobility"])
