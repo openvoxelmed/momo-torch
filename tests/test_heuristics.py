@@ -12,6 +12,7 @@ import pytest
 import torch
 
 from momo import Periodic, heuristics
+from momo.anatomy import signed_distance
 
 DATA = Path(os.environ.get(
     "MOMO_SIMCBCT_DATA", Path(__file__).parents[2] / "simcbctgenerator/test/test_data"
@@ -59,6 +60,27 @@ def test_abdomen_weight_ramps_between_lung_and_bowel() -> None:
     assert torch.allclose(heuristics.abdomen_weight(lung, bowel).flatten(), expected)
     expected = torch.tensor([1, 1, 1, 1, 2 / 3, 1 / 3, 0, 0, 0, 0])
     assert torch.allclose(heuristics.abdomen_weight(lung.flip(0), bowel.flip(0)).flatten(), expected)
+
+
+def test_lung_trend_stays_inside_the_lung() -> None:
+    lung, heart, spine = _thorax()
+    parameters = heuristics.ThoraxParameters(closing_radius=4.0, lung_trend=(0.0, 0.0, 1.0))
+    fields = heuristics.thorax_fields(lung, heart, spine, (2.0, 2.0, 2.0), lung_support=3.0,
+                                      heart_support=2.0, parameters=parameters)
+    no_trend = heuristics.thorax_fields(lung, heart, spine, (2.0, 2.0, 2.0), lung_support=3.0, heart_support=2.0,
+                                        parameters=heuristics.ThoraxParameters(closing_radius=4.0, lung_trend=(0.0, 0.0, 0.0)))
+    trend_part = fields["lung"] - no_trend["lung"]
+    far_outside = signed_distance(lung, (2.0, 2.0, 2.0)) < -parameters.lung_trend_blend
+    assert trend_part[lung].abs().max() > 0
+    assert (trend_part[far_outside] == 0).all()
+
+
+def test_lung_height_weight_falls_from_base_to_apex() -> None:
+    lung = torch.zeros(10, 2, 2, dtype=torch.bool)
+    lung[2:7] = True
+    expected = torch.tensor([1, 1, 1, 0.875, 0.75, 0.625, 0.5, 0.5, 0.5, 0.5])
+    assert torch.allclose(heuristics.lung_height_weight(lung, 0.5).flatten(), expected)
+    assert torch.allclose(heuristics.lung_height_weight(lung.flip(0), 0.5, superior_is_last=False).flatten(), expected.flip(0))
 
 
 def test_voxel_to_world_scales_and_rotates() -> None:
@@ -114,14 +136,16 @@ def test_thorax_matches_legacy(thorax_patient) -> None:
     legacy = MotionDeformationModelThorax(MotionDeformationModelThorax.ParamsMotionDeformation(), MotionTiming(20, 80))
     legacy.computeMotionDeformation(ct, masks, 10.0, 3.0)
     lung, heart, spine = (_cuda(masks[name]) > 0 for name in ("lung", "heart", "spine"))
-    fields = heuristics.thorax_fields(lung, heart, spine, ct.GetSpacing(), lung_support=10.0, heart_support=3.0)
+    legacy_parameters = heuristics.ThoraxParameters(lung_trend_blend=None)
+    fields = heuristics.thorax_fields(lung, heart, spine, ct.GetSpacing(), lung_support=10.0, heart_support=3.0,
+                                      parameters=legacy_parameters)
     _assert_equal(1 - legacy.no_deformation_cp, fields["mobility"])
     _assert_close(legacy.displacement_field_lung, fields["lung"], DIRECTION_ATOL)
     _assert_close(legacy.displacement_field_heart, fields["heart"], DIRECTION_ATOL)
 
     model = heuristics.thorax_motion(
         lung, heart, spine, ct.GetSpacing(), breathing=Periodic(3.0), heartbeat=Periodic(0.75),
-        lung_support=10.0, heart_support=3.0,
+        lung_support=10.0, heart_support=3.0, parameters=legacy_parameters,
     )
     for t in (0.4, 1.3):
         expected = torch.as_tensor(legacy.getMotionField_cp(np.array([t])), device="cuda").float()

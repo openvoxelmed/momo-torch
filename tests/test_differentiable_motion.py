@@ -242,6 +242,28 @@ def test_autograd_matches_finite_difference_for_every_continuous_parameter() -> 
             ), f"gradient mismatch for {name}[{index}]"
 
 
+def test_lung_motion_decays_toward_the_apex() -> None:
+    model = DifferentiableThoraxAbdomenMotion(_geometry(), enable_abdomen=False)
+    with torch.no_grad():
+        model.raw_lung_apex_decay.fill_(20.0)  # decay ~1: the apex does not move
+    lung = model.spatial_bases()["si"][..., 2]
+    # inferior_coordinate_mm runs from -12 (slice 0, apex) to +12 (last slice, base).
+    assert lung[0].abs().max() < 1e-6
+    assert lung[-1].abs().min() > 0
+
+
+def test_learned_lung_trend_fades_outside_the_lung() -> None:
+    geometry = _geometry()
+    geometry.lung_signed_distance[:, :, :3] = -20.0  # left part of the volume is outside the lung
+    model = DifferentiableThoraxAbdomenMotion(geometry, enable_abdomen=False)
+    base = model.spatial_bases()["si"][..., 2]
+    with torch.no_grad():
+        model.raw_lung_trend.fill_(1.0)
+    trend_part = model.spatial_bases()["si"][..., 2] - base
+    assert trend_part[:, :, 3:].abs().min() > 1e-3
+    assert trend_part[:, :, :3].abs().max() < 1e-3
+
+
 def test_synthetic_si_amplitude_recovery_without_folding(tmp_path) -> None:
     geometry = _geometry(shape=(4, 4, 4))
     target_model = DifferentiableThoraxAbdomenMotion(

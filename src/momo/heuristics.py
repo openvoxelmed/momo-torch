@@ -58,6 +58,13 @@ class ThoraxParameters:
     opening_radius: float = 3.0
     closing_radius: float = 21.0
     fixed_blend: float = 10.0
+    # Not in the legacy model. The trend is kept inside the lung and fades over
+    # this many mm outside it, so ribs and chest wall are not dragged along with
+    # the lung. None applies it wherever the lung field reaches (legacy).
+    lung_trend_blend: float | None = 5.0
+    # Not in the legacy model. Fraction of the lung motion left at the apex; it
+    # falls linearly from 1 at the lung base. 1.0 means no decay (legacy).
+    lung_apex_weight: float = 1.0
 
 
 def _organ_directions(mask, spacing, support, blend, min_gradient, p: ThoraxParameters):
@@ -76,18 +83,26 @@ def thorax_fields(
     lung_support: float,
     heart_support: float,
     parameters: ThoraxParameters | None = None,
+    direction: Tensor | None = None,
 ) -> dict[str, Tensor]:
     """Unit-state lung and heart fields and the mobility weight (0 on the spine).
 
     ``lung_support``/``heart_support`` are the legacy breathing/heart
     amplitudes: they set, in voxels, how far motion extends beyond the organ
     surface before fading out. They do not scale the displacement.
+    ``direction`` is the image direction matrix; it is only used to find which
+    end of the lung is the apex (default: the last slice is superior).
     """
     p = parameters or ThoraxParameters()
     directions, weight = _organ_directions(heart, spacing, heart_support, p.heart_blend, p.min_gradient_heart, p)
     heart_field = directions * weight[..., None]
     directions, weight = _organ_directions(lung, spacing, lung_support, p.lung_blend, p.min_gradient_lung, p)
-    lung_field = (directions + torch.tensor(p.lung_trend, device=lung.device)) * weight[..., None]
+    trend = torch.tensor(p.lung_trend, device=lung.device).expand_as(directions)
+    if p.lung_trend_blend is not None:
+        trend = trend * _fixed(lung, spacing, p.lung_trend_blend)[..., None]
+    lung_field = (directions + trend) * weight[..., None]
+    superior_is_last = direction is None or direction[2, 2] > 0
+    lung_field = lung_field * lung_height_weight(lung, p.lung_apex_weight, superior_is_last)[..., None]
     mobility = 1 - _fixed(spine, spacing, p.fixed_blend)
     return {"lung": lung_field, "heart": heart_field, "mobility": mobility}
 
@@ -161,6 +176,23 @@ def pelvis_fields(
     }
 
 
+def lung_height_weight(lung: Tensor, apex_weight: float, superior_is_last: bool = True) -> Tensor:
+    """Per-slice weight ``(D,1,1)``: 1 at the lung base, ``apex_weight`` at the apex, linear between.
+
+    Slices below the base (diaphragm, liver) keep 1, slices above the apex keep ``apex_weight``.
+    """
+    lung_slices = lung.flatten(1).any(1).nonzero().flatten()
+    if len(lung_slices) == 0:
+        raise ValueError("lung mask must be non-empty")
+    base, apex = lung_slices.min(), lung_slices.max()
+    if not superior_is_last:
+        base, apex = apex, base
+    span = (apex - base).item() or 1  # negative when the apex is the first slice
+    slices = torch.arange(lung.shape[0], device=lung.device)
+    height = ((slices - base) / span).clip(0, 1)  # 0 at the base, 1 at the apex
+    return (1 - (1 - apex_weight) * height)[:, None, None]
+
+
 def abdomen_weight(lung: Tensor, bowel: Tensor) -> Tensor:
     """Per-slice thorax weight ``(D,1,1)``: 1 at the lung, 0 at the bowel, linear between."""
     lung_slices = lung.flatten(1).any(1).nonzero().flatten().tolist()
@@ -201,7 +233,7 @@ def thorax_motion(
 ) -> MotionModel:
     """Lung and heart motion, each with its own signal, held fixed at the spine."""
     f = thorax_fields(lung, heart, spine, spacing, lung_support=lung_support,
-                      heart_support=heart_support, parameters=parameters)
+                      heart_support=heart_support, parameters=parameters, direction=direction)
     lung_field, heart_field = (voxel_to_world(f[k], spacing, direction) for k in ("lung", "heart"))
     lung_motion = DirectionalMotion(lung_field, 1.0, breathing, reference_time)
     heart_motion = DirectionalMotion(heart_field, 1.0, heartbeat, reference_time)

@@ -16,6 +16,10 @@ import torch.nn.functional as F
 from torch import Tensor, nn
 
 
+# Distance (mm) over which the learned lung trend fades outside the lung.
+LUNG_TREND_BLEND_MM = 2.0
+
+
 def _inverse_softplus(value: float) -> float:
     value_tensor = torch.tensor(max(value - 1e-4, 1e-6), dtype=torch.float64)
     return float(value_tensor + torch.log(-torch.expm1(-value_tensor)))
@@ -310,6 +314,7 @@ class DifferentiableThoraxAbdomenMotion(nn.Module):
         "raw_transition_offset",
         "raw_transition_width",
         "raw_heart_blend",
+        "raw_lung_apex_decay",
     )
 
     def __init__(
@@ -387,6 +392,9 @@ class DifferentiableThoraxAbdomenMotion(nn.Module):
         )
 
         self.raw_lung_trend = nn.Parameter(torch.zeros(3))
+        # 0 = the apex moves as much as the base, 1 = the apex does not move.
+        # Starts at 1% decay; the sigmoid keeps it in (0, 1).
+        self.raw_lung_apex_decay = nn.Parameter(torch.logit(torch.tensor(0.01)))
         self.raw_abdomen_direction = nn.Parameter(torch.zeros(3))
         self.raw_transition_offset = nn.Parameter(torch.tensor(0.0))
         self.raw_global_phase = nn.Parameter(torch.tensor(0.0))
@@ -405,6 +413,11 @@ class DifferentiableThoraxAbdomenMotion(nn.Module):
             ):
                 getattr(self, name).requires_grad_(False)
         self.to(device=self.lung_basis.device, dtype=self.lung_basis.dtype)
+
+        # Inferior coordinate (mm) of the lung base and apex, for the apex decay.
+        lung_inferior = self.inferior_coordinate_mm[self.lung_signed_distance > 0]
+        self.lung_base_mm = float(lung_inferior.max())
+        self.lung_apex_mm = float(lung_inferior.min())
 
     @staticmethod
     def _positive(raw: Tensor, minimum: float = 1e-4) -> Tensor:
@@ -458,10 +471,20 @@ class DifferentiableThoraxAbdomenMotion(nn.Module):
             abdomen_gate = torch.zeros_like(abdomen_gate)
         thorax_gate = 1 - abdomen_gate
 
+        # The learned trend stays inside the lung and fades over a few mm outside
+        # it, so ribs and chest wall are not dragged along with the lung.
         trend = torch.tanh(self.raw_lung_trend)
-        lung_pattern = (self.lung_basis + trend) * (
-            lung_support * thorax_gate * bone_gate
-        )[..., None]
+        inside_lung = torch.sigmoid(self.lung_signed_distance / LUNG_TREND_BLEND_MM)
+        lung_direction = self.lung_basis * lung_support[..., None] + trend * inside_lung[..., None]
+
+        # Lung motion falls linearly from the base to the apex.
+        height = (self.lung_base_mm - self.inferior_coordinate_mm) / max(
+            self.lung_base_mm - self.lung_apex_mm, 1.0
+        )
+        apex_decay = torch.sigmoid(self.raw_lung_apex_decay)
+        height_weight = 1 - apex_decay * height.clamp(0.0, 1.0)
+
+        lung_pattern = lung_direction * (thorax_gate * bone_gate * height_weight)[..., None]
         component_axes = torch.eye(
             3, dtype=lung_pattern.dtype, device=lung_pattern.device
         )
@@ -586,6 +609,7 @@ class DifferentiableThoraxAbdomenMotion(nn.Module):
             "abdomen_amplitude_mm": self._positive(self.raw_abdomen_amplitude),
             "heart_amplitude_mm": self._positive(self.raw_heart_amplitude),
             "lung_trend": torch.tanh(self.raw_lung_trend),
+            "lung_apex_decay": torch.sigmoid(self.raw_lung_apex_decay),
             "lung_support_mm": self._positive(self.raw_lung_support),
             "lung_blend_mm": self._positive(self.raw_lung_blend),
             "bone_blend_mm": self._positive(self.raw_bone_blend),
