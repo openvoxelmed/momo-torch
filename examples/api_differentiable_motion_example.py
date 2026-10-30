@@ -4,8 +4,8 @@ Run from the project root:
     uv run --all-extras python examples/api_differentiable_motion_example.py
 
 Uses tests/test_data/thorax/ct.mha and mask.mha (labels 1=heart, 2=aorta,
-3=lung, 4=spine), as in the existing thorax workflow. CUDA is required for
-one-time legacy direction propagation. The PyTorch model can run on CPU or
+3=lung, 4=spine), as in the existing thorax workflow. The direction bases are
+propagated once with ``momo.heuristics``. The PyTorch model can run on CPU or
 CUDA. A known deformation creates the moving CT; fitting uses image intensities
 only, and exports the moving CT resampled back into reference space.
 """
@@ -23,6 +23,7 @@ sys.path.insert(0, str(_project_root / "src"))
 import SimpleITK as sitk
 import torch
 
+from momo import heuristics
 from momo.differentiable import (
     DifferentiableThoraxAbdomenMotion,
     MotionModelInitialValues,
@@ -72,29 +73,26 @@ def prepare_model(
     ct: sitk.Image, masks: dict[str, sitk.Image], device: str
 ) -> DifferentiableThoraxAbdomenMotion:
     """Propagate patient-specific direction bases once, outside autograd."""
-    from momo.legacy.motion_deformation_model_thorax import (
-        MotionDeformationModelThorax,
-    )
-    from momo.legacy.timing import MotionTiming
-
     initial = MotionModelInitialValues()
-    legacy = MotionDeformationModelThorax(
-        MotionDeformationModelThorax.ParamsMotionDeformation(),
-        MotionTiming(frequency_breathing=20),
-    )
-    legacy.computeMotionDeformation(
-        ct, masks, initial.si_amplitude_mm, initial.heart_amplitude_mm
-    )
     direction = torch.tensor(ct.GetDirection(), dtype=torch.float32).reshape(3, 3)
 
-    # These particular legacy attributes contain propagated, normalized image-
-    # axis directions (plus the lung trend), not amplitude-scaled voxel fields.
-    # Rotate them into LPS to initialize the new model's dimensionless bases.
-    # This initializes a new model; it does not reproduce legacy phase fields.
-    lung_basis = torch.from_numpy(legacy.displacement_field_lung).float() @ direction.T
-    heart_basis = (
-        torch.from_numpy(legacy.displacement_field_heart).float() @ direction.T
+    def mask(name: str) -> torch.Tensor:
+        return torch.from_numpy(sitk.GetArrayFromImage(masks[name]) > 0).to(device)
+
+    # Unit-state heuristic fields: propagated surface directions (plus the lung
+    # trend and the base-to-apex decay) along the image axes, not amplitude-
+    # scaled fields. Rotate them into LPS as the model's dimensionless bases.
+    fields = heuristics.thorax_fields(
+        mask("lung"),
+        mask("heart") | mask("aorta"),
+        mask("spine"),
+        ct.GetSpacing(),
+        lung_support=initial.si_amplitude_mm,
+        heart_support=initial.heart_amplitude_mm,
+        direction=direction.to(device),
     )
+    lung_basis = fields["lung"].cpu() @ direction.T
+    heart_basis = fields["heart"].cpu() @ direction.T
     geometry = preprocess_fixed_geometry(
         ct, masks, lung_basis=lung_basis, heart_basis=heart_basis
     )

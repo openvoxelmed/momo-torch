@@ -16,8 +16,9 @@ import torch.nn.functional as F
 from torch import Tensor, nn
 
 
-# Distance (mm) over which the learned lung trend fades outside the lung.
-LUNG_TREND_BLEND_MM = 2.0
+# Distance (mm) outside the lung and heart over which the learned lung trend
+# changes from the full vector to its push along the lung surface normal.
+LUNG_TREND_BLEND_MM = 5.0
 
 
 def _inverse_softplus(value: float) -> float:
@@ -414,6 +415,13 @@ class DifferentiableThoraxAbdomenMotion(nn.Module):
                 getattr(self, name).requires_grad_(False)
         self.to(device=self.lung_basis.device, dtype=self.lung_basis.dtype)
 
+        # Outward lung surface normal in world/LPS, from the signed distance.
+        dz, dy, dx = torch.gradient(
+            self.lung_signed_distance, spacing=tuple(self.spacing_xyz.flip(0).tolist())
+        )
+        lung_normal = -torch.stack((dx, dy, dz), dim=-1) @ self.direction_lps.T
+        self.register_buffer("lung_normal", self._normalize(lung_normal), persistent=False)
+
         # Inferior coordinate (mm) of the lung base and apex, for the apex decay.
         lung_inferior = self.inferior_coordinate_mm[self.lung_signed_distance > 0]
         self.lung_base_mm = float(lung_inferior.max())
@@ -452,11 +460,13 @@ class DifferentiableThoraxAbdomenMotion(nn.Module):
 
     def spatial_bases(self) -> dict[str, Tensor]:
         """Build the five anatomy-conditioned bases in world/LPS coordinates."""
-        lung_blend = self._positive(self.raw_lung_blend)
-        lung_support = torch.sigmoid(
-            (self.lung_signed_distance + self._positive(self.raw_lung_support))
-            / lung_blend
-        )
+        # 1 inside the lung and up to lung_support mm outside it, then falling
+        # linearly to 0 over lung_blend mm. The whole lung moves.
+        lung_support = (
+            1
+            + (self.lung_signed_distance + self._positive(self.raw_lung_support))
+            / self._positive(self.raw_lung_blend)
+        ).clamp(0.0, 1.0)
         bone_gate = torch.sigmoid(
             -self.bone_signed_distance / self._positive(self.raw_bone_blend)
         )
@@ -471,11 +481,18 @@ class DifferentiableThoraxAbdomenMotion(nn.Module):
             abdomen_gate = torch.zeros_like(abdomen_gate)
         thorax_gate = 1 - abdomen_gate
 
-        # The learned trend stays inside the lung and fades over a few mm outside
-        # it, so ribs and chest wall are not dragged along with the lung.
+        # Inside the lung and heart the learned trend applies fully. Outside them
+        # only its push along the lung surface normal is kept, so ribs are not
+        # dragged along the lung while the liver still follows the diaphragm.
         trend = torch.tanh(self.raw_lung_trend)
-        inside_lung = torch.sigmoid(self.lung_signed_distance / LUNG_TREND_BLEND_MM)
-        lung_direction = self.lung_basis * lung_support[..., None] + trend * inside_lung[..., None]
+        inside = (
+            1
+            + torch.maximum(self.lung_signed_distance, self.heart_signed_distance)
+            / LUNG_TREND_BLEND_MM
+        ).clamp(0.0, 1.0)[..., None]
+        normal_trend = (trend * self.lung_normal).sum(-1, keepdim=True) * self.lung_normal
+        trend_field = inside * trend + (1 - inside) * normal_trend
+        lung_direction = (self.lung_basis + trend_field) * lung_support[..., None]
 
         # Lung motion falls linearly from the base to the apex.
         height = (self.lung_base_mm - self.inferior_coordinate_mm) / max(

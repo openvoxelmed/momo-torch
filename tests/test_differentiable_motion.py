@@ -252,16 +252,22 @@ def test_lung_motion_decays_toward_the_apex() -> None:
     assert lung[-1].abs().min() > 0
 
 
-def test_learned_lung_trend_fades_outside_the_lung() -> None:
+def test_learned_lung_trend_keeps_only_its_normal_push_outside_the_lung() -> None:
     geometry = _geometry()
-    geometry.lung_signed_distance[:, :, :3] = -20.0  # left part of the volume is outside the lung
+    # Lung surface between x index 2 and 3, outward normal along +x (LR).
+    x_index = torch.arange(7.0)
+    geometry.lung_signed_distance[:] = 4 - 2 * x_index
+    geometry.heart_signed_distance[:] = -20.0
     model = DifferentiableThoraxAbdomenMotion(geometry, enable_abdomen=False)
-    base = model.spatial_bases()["si"][..., 2]
+    before = model.spatial_bases()
     with torch.no_grad():
         model.raw_lung_trend.fill_(1.0)
-    trend_part = model.spatial_bases()["si"][..., 2] - base
-    assert trend_part[:, :, 3:].abs().min() > 1e-3
-    assert trend_part[:, :, :3].abs().max() < 1e-3
+    after = model.spatial_bases()
+    si_trend = after["si"][..., 2] - before["si"][..., 2]
+    lr_trend = after["lr"][..., 0] - before["lr"][..., 0]
+    assert si_trend[..., :2].abs().min() > 1e-3  # inside: full trend
+    assert si_trend[..., 5:].abs().max() < 1e-6  # outside: no SI drag
+    assert lr_trend[..., 5:].abs().min() > 1e-3  # outside: the push along the normal remains
 
 
 def test_synthetic_si_amplitude_recovery_without_folding(tmp_path) -> None:
