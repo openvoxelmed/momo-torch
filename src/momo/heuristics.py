@@ -241,12 +241,16 @@ def thorax_motion(
     direction: Tensor | None = None,
     reference_time: float | None = 0.0,
     parameters: ThoraxParameters | None = None,
+    lung_scale: float = 1.0,
 ) -> MotionModel:
-    """Lung and heart motion, each with its own signal, held fixed at the spine."""
+    """Lung and heart motion, each with its own signal, held fixed at the spine.
+
+    ``lung_scale`` multiplies the lung (breathing) displacement; the heart motion is not scaled.
+    """
     f = thorax_fields(lung, heart, spine, spacing, lung_support=lung_support,
                       heart_support=heart_support, parameters=parameters, direction=direction)
     lung_field, heart_field = (voxel_to_world(f[k], spacing, direction) for k in ("lung", "heart"))
-    lung_motion = DirectionalMotion(lung_field, 1.0, breathing, reference_time)
+    lung_motion = DirectionalMotion(lung_field, lung_scale, breathing, reference_time)
     heart_motion = DirectionalMotion(heart_field, 1.0, heartbeat, reference_time)
     return (lung_motion + heart_motion) * f["mobility"]
 
@@ -282,11 +286,19 @@ def abdomen_motion(
     heart_support: float,
     direction: Tensor | None = None,
     reference_time: float | None = 0.0,
+    thorax_parameters: ThoraxParameters | None = None,
+    lung_support: float | None = None,
+    lung_scale: float = 1.0,
 ) -> MotionModel:
-    """Thorax motion above the lung, pelvis motion below the bowel, blended between."""
+    """Thorax motion above the lung, pelvis motion below the bowel, blended between.
+
+    ``lung_support`` (default ``amplitude``) and ``lung_scale`` are passed to :func:`thorax_motion`;
+    ``amplitude`` alone drives the pelvis part.
+    """
     thorax = thorax_motion(lung, heart, spine, spacing, breathing=breathing, heartbeat=heartbeat,
-                           lung_support=amplitude, heart_support=heart_support, direction=direction,
-                           reference_time=reference_time)
+                           lung_support=amplitude if lung_support is None else lung_support,
+                           heart_support=heart_support, direction=direction, reference_time=reference_time,
+                           parameters=thorax_parameters, lung_scale=lung_scale)
     pelvis = pelvis_motion(ct, bowel, spacing, breathing=breathing, amplitude=amplitude,
                            direction=direction, reference_time=reference_time)
     weight = abdomen_weight(lung, bowel)

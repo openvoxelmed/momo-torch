@@ -12,6 +12,7 @@ import pytest
 import torch
 
 from momo import Periodic, heuristics
+from momo.motion import DirectionalMotion
 from momo.anatomy import signed_distance
 
 DATA = Path(os.environ.get(
@@ -49,6 +50,34 @@ def test_thorax_terms_are_separate_and_spine_is_fixed() -> None:
     field.square().sum().backward()
     for parameter in (breathing.period_s, heartbeat.period_s, lung_term.amplitude_mm, heart_term.amplitude_mm):
         assert parameter.grad is not None and parameter.grad.abs() > 0
+
+
+def test_lung_scale_scales_only_the_breathing_term() -> None:
+    lung, heart, spine = _thorax()
+    kw = dict(breathing=Periodic(4.0), heartbeat=Periodic(0.8), lung_support=3.0, heart_support=2.0,
+              parameters=heuristics.ThoraxParameters(closing_radius=4.0))
+    base = heuristics.thorax_motion(lung, heart, spine, (2.0, 2.0, 2.0), **kw)
+    scaled = heuristics.thorax_motion(lung, heart, spine, (2.0, 2.0, 2.0), lung_scale=0.25, **kw)
+    (lung_b, heart_b), (lung_s, heart_s) = base.model.models, scaled.model.models
+    assert torch.allclose(lung_s(0.7), 0.25 * lung_b(0.7))
+    assert torch.allclose(heart_s(0.3), heart_b(0.3))
+
+
+def test_abdomen_passes_lung_options_to_the_thorax_part(monkeypatch) -> None:
+    lung, heart, spine = _thorax()
+    bowel = torch.zeros_like(lung)
+    bowel[1:3, 10:16, 12:20] = True
+    zero = torch.zeros(*lung.shape, 3)
+    monkeypatch.setattr(heuristics, "pelvis_motion", lambda *a, breathing, **k: DirectionalMotion(zero, 1.0, breathing))
+    kw = dict(breathing=Periodic(4.0), heartbeat=Periodic(0.8), heart_support=2.0)
+    parameters = heuristics.ThoraxParameters(closing_radius=4.0, legacy_lung_field=True)
+    model = heuristics.abdomen_motion(torch.zeros(lung.shape), lung, heart, spine, bowel, (2.0, 2.0, 2.0),
+                                      amplitude=1.0, lung_support=5.0, lung_scale=0.5,
+                                      thorax_parameters=parameters, **kw)
+    thorax = heuristics.thorax_motion(lung, heart, spine, (2.0, 2.0, 2.0), lung_support=5.0, lung_scale=0.5,
+                                      parameters=parameters, **kw)
+    weight = heuristics.abdomen_weight(lung, bowel).expand(lung.shape)
+    assert torch.allclose(model(0.9), thorax(0.9) * weight[..., None], atol=1e-6)
 
 
 def test_abdomen_weight_ramps_between_lung_and_bowel() -> None:
