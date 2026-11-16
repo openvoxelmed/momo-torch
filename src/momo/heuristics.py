@@ -71,6 +71,8 @@ class ThoraxParameters:
 
 
 def _organ_directions(mask, spacing, support, blend, min_gradient, p: ThoraxParameters):
+    if not mask.any():   # organ outside the field of view (e.g. no heart in an abdomen CT): no motion from it
+        return mask.new_zeros((*mask.shape, 3), dtype=torch.float32), mask.new_zeros(mask.shape, dtype=torch.float32)
     mask = close_sphere(open_sphere(mask, spacing, p.opening_radius), spacing, p.closing_radius)
     surface = mask ^ erode(mask)
     directions, distance = _surface_directions(mask.float(), surface, spacing, min_gradient)

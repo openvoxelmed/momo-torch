@@ -80,6 +80,13 @@ def test_abdomen_passes_lung_options_to_the_thorax_part(monkeypatch) -> None:
     assert torch.allclose(model(0.9), thorax(0.9) * weight[..., None], atol=1e-6)
 
 
+def test_organ_outside_the_field_of_view_does_not_move() -> None:
+    lung, _, spine = _thorax()
+    f = heuristics.thorax_fields(lung, torch.zeros_like(lung), spine, (2.0, 2.0, 2.0), lung_support=3.0,
+                                 heart_support=2.0, parameters=heuristics.ThoraxParameters(closing_radius=4.0))
+    assert (f["heart"] == 0).all() and f["lung"].abs().sum() > 0
+
+
 def test_abdomen_weight_ramps_between_lung_and_bowel() -> None:
     lung = torch.zeros(10, 2, 2, dtype=torch.bool)
     bowel = torch.zeros_like(lung)
