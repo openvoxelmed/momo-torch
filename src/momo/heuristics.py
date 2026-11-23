@@ -58,9 +58,11 @@ class ThoraxParameters:
     opening_radius: float = 3.0
     closing_radius: float = 21.0
     fixed_blend: float = 10.0
-    # The settings below are not in the legacy model; legacy_lung_field=True
-    # ignores them and reproduces the legacy lung field exactly.
-    legacy_lung_field: bool = False
+    # sliding=False (default) is the legacy lung field: everything within
+    # lung_support of the lung surface, ribs and chest wall included, moves with
+    # the lung trend, as in breathing. sliding=True lets the lung slide along the
+    # chest wall instead; the settings below only apply then.
+    sliding: bool = False
     # Outside the lung and heart only the trend's push along the lung surface
     # normal is kept, blended in over this many mm. So ribs and chest wall are
     # not dragged along the lung, while the liver still follows the diaphragm.
@@ -103,7 +105,7 @@ def thorax_fields(
     heart_field = directions * weight[..., None]
     directions, weight = _organ_directions(lung, spacing, lung_support, p.lung_blend, p.min_gradient_lung, p)
     trend = torch.tensor(p.lung_trend, device=lung.device).expand_as(directions)
-    if p.legacy_lung_field:
+    if not p.sliding:
         lung_field = (directions + trend) * weight[..., None]
     else:
         # The whole lung moves; the legacy ramp would fade motion out towards

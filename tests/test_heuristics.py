@@ -70,7 +70,7 @@ def test_abdomen_passes_lung_options_to_the_thorax_part(monkeypatch) -> None:
     zero = torch.zeros(*lung.shape, 3)
     monkeypatch.setattr(heuristics, "pelvis_motion", lambda *a, breathing, **k: DirectionalMotion(zero, 1.0, breathing))
     kw = dict(breathing=Periodic(4.0), heartbeat=Periodic(0.8), heart_support=2.0)
-    parameters = heuristics.ThoraxParameters(closing_radius=4.0, legacy_lung_field=True)
+    parameters = heuristics.ThoraxParameters(closing_radius=4.0)
     model = heuristics.abdomen_motion(torch.zeros(lung.shape), lung, heart, spine, bowel, (2.0, 2.0, 2.0),
                                       amplitude=1.0, lung_support=5.0, lung_scale=0.5,
                                       thorax_parameters=parameters, **kw)
@@ -108,7 +108,8 @@ def test_lung_moves_everywhere_inside_and_ribs_get_no_si_trend() -> None:
     heart[4:8, 4:8, 4:8] = True  # inside the lung, out of the way
     spine = torch.zeros_like(lung)
     spine[0, 0, -1] = True
-    parameters = heuristics.ThoraxParameters(closing_radius=4.0, lung_trend=(0.0, 0.0, 1.0), lung_apex_weight=1.0)
+    parameters = heuristics.ThoraxParameters(closing_radius=4.0, lung_trend=(0.0, 0.0, 1.0), lung_apex_weight=1.0,
+                                             sliding=True)
     fields = heuristics.thorax_fields(lung, heart, spine, (2.0, 2.0, 2.0), lung_support=3.0,
                                       heart_support=2.0, parameters=parameters)
     si = fields["lung"][..., 2]
@@ -178,7 +179,7 @@ def test_thorax_matches_legacy(thorax_patient) -> None:
     legacy = MotionDeformationModelThorax(MotionDeformationModelThorax.ParamsMotionDeformation(), MotionTiming(20, 80))
     legacy.computeMotionDeformation(ct, masks, 10.0, 3.0)
     lung, heart, spine = (_cuda(masks[name]) > 0 for name in ("lung", "heart", "spine"))
-    legacy_parameters = heuristics.ThoraxParameters(legacy_lung_field=True)
+    legacy_parameters = heuristics.ThoraxParameters()
     fields = heuristics.thorax_fields(lung, heart, spine, ct.GetSpacing(), lung_support=10.0, heart_support=3.0,
                                       parameters=legacy_parameters)
     _assert_equal(1 - legacy.no_deformation_cp, fields["mobility"])
@@ -228,3 +229,19 @@ def test_abdomen_weight_matches_legacy(thorax_patient) -> None:
     legacy.computeMotionDeformation(ct, {**masks, "bowel": sitk.GetImageFromArray(bowel)}, 10.0, 3.0)
     weight = heuristics.abdomen_weight(_cuda(masks["lung"]) > 0, torch.from_numpy(bowel).cuda() > 0)
     _assert_equal(legacy._w_thorax_cp[..., 0], weight)
+
+
+def test_by_default_the_chest_wall_moves_with_the_lung_and_sliding_is_opt_in() -> None:
+    shape = (12, 12, 32)
+    lung = torch.zeros(shape, dtype=torch.bool)
+    lung[:, :, :16] = True
+    heart, spine = torch.zeros_like(lung), torch.zeros_like(lung)
+    spine[0, 0, -1] = True
+    kw = dict(lung_support=3.0, heart_support=2.0)
+    p = dict(closing_radius=4.0, lung_trend=(0.0, 0.0, 1.0), lung_apex_weight=1.0)
+    wall = (~lung) & (signed_distance(lung, (2.0, 2.0, 2.0)) > -6.0)  # chest wall next to the lung
+    default = heuristics.thorax_fields(lung, heart, spine, (2.0, 2.0, 2.0), parameters=heuristics.ThoraxParameters(**p), **kw)
+    sliding = heuristics.thorax_fields(lung, heart, spine, (2.0, 2.0, 2.0),
+                                       parameters=heuristics.ThoraxParameters(**p, sliding=True), **kw)
+    assert (default["lung"][wall][:, 2] > 0.5).all()
+    assert sliding["lung"][wall][:, 2].abs().mean() < default["lung"][wall][:, 2].abs().mean()

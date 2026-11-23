@@ -90,6 +90,7 @@ def prepare_model(
         lung_support=initial.si_amplitude_mm,
         heart_support=initial.heart_amplitude_mm,
         direction=direction.to(device),
+        parameters=heuristics.ThoraxParameters(sliding=True),
     )
     lung_basis = fields["lung"].cpu() @ direction.T
     heart_basis = fields["heart"].cpu() @ direction.T
