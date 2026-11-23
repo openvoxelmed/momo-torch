@@ -120,6 +120,15 @@ The heart term follows respiratory timing; it is not an independent cardiac
 cycle. This is an anatomy-conditioned model, not an exact differentiable copy
 of the legacy propagation algorithm.
 
+Lung sliding is a learnable weight (`lung_sliding` in `physical_parameters()`).
+At 0, the default (`MotionModelInitialValues(sliding=0.0)`), the ribs and chest
+wall move with the learned lung trend, as in breathing. At 1 the lung slides
+along the chest wall, and outside the lung only the trend's push along the lung
+surface normal is kept, so the liver still follows the diaphragm. It is fitted
+with the other spatial parameters, so projections can decide how much the chest
+wall moves. Pass `learn_sliding=False` to keep it at its initial value.
+Checkpoints saved before this weight existed load as fully sliding.
+
 `model.warp` uses 20 differentiable fixed-point inverse iterations by default.
 These converge for contractive displacement fields; strong gradients or folds
 can make the inverse inaccurate. Use `compose_displacements(inverse, forward,

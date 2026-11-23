@@ -16,9 +16,11 @@ import torch.nn.functional as F
 from torch import Tensor, nn
 
 
-# Distance (mm) outside the lung and heart over which the learned lung trend
-# changes from the full vector to its push along the lung surface normal.
+# Distance (mm) outside the lung and heart over which, with sliding, the learned
+# lung trend changes from the full vector to its push along the lung surface normal.
 LUNG_TREND_BLEND_MM = 5.0
+# Sliding weight of checkpoints saved before it was a parameter: fully sliding.
+SLIDING_RAW_BEFORE_PARAMETER = 30.0
 
 
 def _inverse_softplus(value: float) -> float:
@@ -268,10 +270,18 @@ class MotionModelInitialValues:
     transition_width_mm: float = 15.0
     inhale_exponent: float = 1.0
     exhale_exponent: float = 1.0
+    # 0: ribs and chest wall move with the lung trend, as in breathing and the
+    # heuristic default; 1: the lung slides along the chest wall and outside it
+    # only the trend's push along the lung surface normal is kept.
+    sliding: float = 0.0
 
     def __post_init__(self) -> None:
+        if not (isfinite(self.sliding) and 0 <= self.sliding <= 1):
+            raise ValueError("sliding must be in [0, 1]")
         for field in fields(self):
             value = getattr(self, field.name)
+            if field.name == "sliding":
+                continue
             if (
                 not isfinite(value)
                 or value < 0
@@ -316,6 +326,7 @@ class DifferentiableThoraxAbdomenMotion(nn.Module):
         "raw_transition_width",
         "raw_heart_blend",
         "raw_lung_apex_decay",
+        "raw_sliding",
     )
 
     def __init__(
@@ -326,6 +337,7 @@ class DifferentiableThoraxAbdomenMotion(nn.Module):
         initial: MotionModelInitialValues | None = None,
         enable_heart: bool = True,
         enable_abdomen: bool = True,
+        learn_sliding: bool = True,
     ) -> None:
         super().__init__()
         if not 0 <= reference_phase < 1:
@@ -396,6 +408,12 @@ class DifferentiableThoraxAbdomenMotion(nn.Module):
         # 0 = the apex moves as much as the base, 1 = the apex does not move.
         # Starts at 1% decay; the sigmoid keeps it in (0, 1).
         self.raw_lung_apex_decay = nn.Parameter(torch.logit(torch.tensor(0.01)))
+        # Sigmoid of the sliding weight, starting just inside (0, 1) so it can
+        # be learned from either end.
+        sliding = min(max(initial.sliding, 1e-3), 1 - 1e-3)
+        self.raw_sliding = nn.Parameter(torch.logit(torch.tensor(sliding)))
+        if not learn_sliding:
+            self.raw_sliding.requires_grad_(False)
         self.raw_abdomen_direction = nn.Parameter(torch.zeros(3))
         self.raw_transition_offset = nn.Parameter(torch.tensor(0.0))
         self.raw_global_phase = nn.Parameter(torch.tensor(0.0))
@@ -482,8 +500,9 @@ class DifferentiableThoraxAbdomenMotion(nn.Module):
         thorax_gate = 1 - abdomen_gate
 
         # Inside the lung and heart the learned trend applies fully. Outside them
-        # only its push along the lung surface normal is kept, so ribs are not
-        # dragged along the lung while the liver still follows the diaphragm.
+        # the ribs and chest wall move with it, unless the lung slides: then
+        # only its push along the lung surface normal is kept there, so the
+        # liver still follows the diaphragm. The sliding weight is learned.
         trend = torch.tanh(self.raw_lung_trend)
         inside = (
             1
@@ -491,7 +510,8 @@ class DifferentiableThoraxAbdomenMotion(nn.Module):
             / LUNG_TREND_BLEND_MM
         ).clamp(0.0, 1.0)[..., None]
         normal_trend = (trend * self.lung_normal).sum(-1, keepdim=True) * self.lung_normal
-        trend_field = inside * trend + (1 - inside) * normal_trend
+        sliding = torch.sigmoid(self.raw_sliding) * (1 - inside)
+        trend_field = trend - sliding * (trend - normal_trend)
         lung_direction = (self.lung_basis + trend_field) * lung_support[..., None]
 
         # Lung motion falls linearly from the base to the apex.
@@ -627,6 +647,7 @@ class DifferentiableThoraxAbdomenMotion(nn.Module):
             "heart_amplitude_mm": self._positive(self.raw_heart_amplitude),
             "lung_trend": torch.tanh(self.raw_lung_trend),
             "lung_apex_decay": torch.sigmoid(self.raw_lung_apex_decay),
+            "lung_sliding": torch.sigmoid(self.raw_sliding),
             "lung_support_mm": self._positive(self.raw_lung_support),
             "lung_blend_mm": self._positive(self.raw_lung_blend),
             "bone_blend_mm": self._positive(self.raw_bone_blend),

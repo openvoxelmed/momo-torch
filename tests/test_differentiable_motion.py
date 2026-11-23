@@ -252,13 +252,66 @@ def test_lung_motion_decays_toward_the_apex() -> None:
     assert lung[-1].abs().min() > 0
 
 
-def test_learned_lung_trend_keeps_only_its_normal_push_outside_the_lung() -> None:
+def _trend_change(sliding: float):
+    geometry = _geometry()
+    # Lung surface between x index 2 and 3, outward normal along +x (LR).
+    x_index = torch.arange(7.0)
+    geometry.lung_signed_distance[:] = 4 - 2 * x_index
+    geometry.heart_signed_distance[:] = -20.0
+    model = DifferentiableThoraxAbdomenMotion(
+        geometry, enable_abdomen=False, initial=MotionModelInitialValues(sliding=sliding)
+    )
+    before = model.spatial_bases()
+    with torch.no_grad():
+        model.raw_lung_trend.fill_(1.0)
+    after = model.spatial_bases()
+    return model, after["si"][..., 2] - before["si"][..., 2], after["lr"][..., 0] - before["lr"][..., 0]
+
+
+def test_by_default_the_learned_trend_moves_the_chest_wall() -> None:
+    model, si_trend, _ = _trend_change(0.0)
+    assert si_trend[..., :2].abs().min() > 1e-3  # inside
+    assert si_trend[..., 5:].abs().min() > 1e-3  # outside: ribs follow the lung
+    assert float(model.physical_parameters()["lung_sliding"]) < 2e-3
+
+
+def test_sliding_is_learnable_from_the_chest_wall_motion() -> None:
+    model, _, _ = _trend_change(0.5)
+    with torch.no_grad():
+        model.raw_lung_trend.fill_(1.0)
+    model(0.2)[..., 5:, 2].square().sum().backward()  # penalize SI motion outside the lung
+    assert model.raw_sliding.grad is not None and model.raw_sliding.grad < 0  # more sliding lowers it
+    frozen = DifferentiableThoraxAbdomenMotion(_geometry(), learn_sliding=False)
+    assert not frozen.raw_sliding.requires_grad
+
+
+def test_old_checkpoints_without_sliding_load_as_sliding(tmp_path) -> None:
+    geometry = _geometry((2, 3, 4))
+    model = DifferentiableThoraxAbdomenMotion(geometry)
+    phases = torch.tensor([0.2, 0.7])
+    result = fit_patient_motion(
+        model, phases, model(phases),
+        config=MotionFitConfig(adam_steps_per_stage=(0, 0, 0), lbfgs_steps=0),
+    )
+    path = tmp_path / "motion.pt"
+    save_motion_checkpoint(path, model, result)
+    payload = torch.load(path, weights_only=True)
+    del payload["model_state_dict"]["raw_sliding"]
+    torch.save(payload, path)
+    restored = DifferentiableThoraxAbdomenMotion(geometry)
+    load_motion_checkpoint(path, restored)
+    assert float(restored.physical_parameters()["lung_sliding"]) > 0.999
+
+
+def test_sliding_lung_trend_keeps_only_its_normal_push_outside_the_lung() -> None:
     geometry = _geometry()
     # Lung surface between x index 2 and 3, outward normal along +x (LR).
     x_index = torch.arange(7.0)
     geometry.lung_signed_distance[:] = 4 - 2 * x_index
     geometry.heart_signed_distance[:] = -20.0
     model = DifferentiableThoraxAbdomenMotion(geometry, enable_abdomen=False)
+    with torch.no_grad():
+        model.raw_sliding.fill_(30.0)  # fully sliding
     before = model.spatial_bases()
     with torch.no_grad():
         model.raw_lung_trend.fill_(1.0)

@@ -11,6 +11,7 @@ import torch
 from torch import Tensor
 
 from momo.differentiable_motion import (
+    SLIDING_RAW_BEFORE_PARAMETER,
     DifferentiableThoraxAbdomenMotion,
 )
 from momo.differentiable_pelvis import DifferentiablePelvisMotion
@@ -417,5 +418,9 @@ def load_motion_checkpoint(
         settings = {"enable_abdomen": True, **settings}
     if settings != _model_settings(model):
         raise ValueError(f"construct the model with checkpoint settings: {settings}")
-    model.load_state_dict(payload["model_state_dict"])
+    state = payload["model_state_dict"]
+    if hasattr(model, "raw_sliding") and "raw_sliding" not in state:
+        # Saved before sliding was a parameter: the model always slid.
+        state = {**state, "raw_sliding": torch.tensor(SLIDING_RAW_BEFORE_PARAMETER)}
+    model.load_state_dict(state)
     return payload
