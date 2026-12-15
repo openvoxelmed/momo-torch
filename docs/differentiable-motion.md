@@ -6,21 +6,20 @@ The differentiable motion API separates patient-specific preprocessing from
 continuous optimization. Compute morphology, connected components, signed
 distance maps, and propagated anatomical direction fields once. Store them in
 `FixedMotionGeometry`, then optimize only `DifferentiableThoraxAbdomenMotion`.
-Install with `pip install momo-torch`; preprocessing needs the `sitk` and `legacy` extras.
-The tensor API imports independently of the legacy CUDA simulation modules and
-works on CPU or CUDA. SimpleITK is loaded only when preprocessing image masks.
-
-For a runnable real-data example, use:
+The tensor API works on CPU and CUDA. Install the SimpleITK extra for mask
+preprocessing. From the repository root, provide your own CT and label image
+on the same grid (1 heart, 2 aorta, 3 lung, 4 spine).
 
 ```bash
-uv run --all-extras python examples/api_differentiable_motion_example.py
+python -m pip install ".[sitk]"
+python examples/api_differentiable_motion_example.py --device cpu \
+  --ct /path/to/ct.mha --labels /path/to/mask.mha
 ```
 
-It uses `tests/test_data/thorax/ct.mha` and `mask.mha`, prepares direction bases
-with the legacy CUDA propagation code, creates a deformed CT, and fits LR/AP/SI
-amplitudes from image intensities using autograd. It saves the moving CT
-resampled back into reference space, difference images, loss history, and
-known versus fitted amplitudes.
+The example prepares direction bases with PyTorch heuristics, creates a
+deformed CT and fits LR/AP/SI amplitudes from image intensities. It saves the
+resampled CT, difference images, loss history and known versus fitted amplitudes.
+Use `--device cuda` for GPU execution.
 
 ## Conventions
 
@@ -104,7 +103,7 @@ for _ in range(100):
     optimizer.step()
 ```
 
-Construct [TorchProjector](differentiable-projector.md) as `projector` with the
+Supply an external differentiable `projector` with the
 CT geometry and detector dimensions. Supply one CT volume and one set of
 camera-to-world matrices and intrinsics per view. The legacy
 NumPy/CuPy projection pipeline does not provide autograd.
@@ -143,7 +142,10 @@ Use `save_motion_checkpoint` for patient fits and
 `GaussianMotionPopulation.fit` on designated training-patient parameter
 records. Reload into a model with the same `reference_phase`, `enable_heart`, and `enable_abdomen`
 settings; mismatches are rejected. Checkpoints include fixed geometry, so
-loading also replaces the model's geometry buffers. Older checkpoints without
+loading also replaces the model's geometry buffers. Construct the recipient with
+the exact same anatomy, origin and orientation. Derived lung normals and
+height limits come from construction and are not refreshed on load. Matching
+shapes alone can give inconsistent predictions. Older checkpoints without
 `model_settings` must be re-saved using their original model configuration.
 
 The population model standardizes physical parameters,

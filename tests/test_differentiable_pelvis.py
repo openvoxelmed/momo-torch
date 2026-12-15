@@ -102,8 +102,12 @@ def test_fixed_inputs_detached_and_bad_inputs_rejected():
         PelvisMotionInitialValues(ap_amplitude_mm=float('nan'))
     with pytest.raises(ValueError, match='phases'):
         model(torch.empty(0))
+
+
+def test_pelvis_preprocessing_rejects_mismatched_lattice():
+    sitk = pytest.importorskip("SimpleITK")
+    pytest.importorskip("cupy")
     with pytest.raises(ValueError, match='physical lattice'):
-        import SimpleITK as sitk
         from momo.differentiable import preprocess_pelvis_geometry
         a, b = sitk.Image([3]*3, sitk.sitkFloat32), sitk.Image([3]*3, sitk.sitkUInt8)
         b.SetOrigin([1,0,0])

@@ -58,3 +58,15 @@ torch = { index = "pytorch-cu128" }
 name = "pytorch-cu128"
 url = "https://download.pytorch.org/whl/cu128"
 explicit = true
+
+[tool.hatch.build.targets.sdist]
+include = [
+    "/src/momo",
+    "/tests/test_*.py",
+    "/docs/differentiable-*.md",
+    "/examples/api_differentiable_motion_example.py",
+    "/examples/deepinv_motion_cbct_example.py",
+    "/README.md",
+    "/LICENSE",
+    "/uv.lock",
+]

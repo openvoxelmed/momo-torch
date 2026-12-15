@@ -4,15 +4,21 @@
 thorax/abdomen model. It reuses the existing pelvis direction propagation,
 bowel surrogate, and no-deformation regions, then optimizes continuous motion
 parameters in PyTorch. Its tensor operations support CPU and CUDA; one-time
-legacy anatomy preprocessing requires CUDA/CuPy.
+legacy anatomy preprocessing requires SimpleITK and CUDA/CuPy. Install with `python -m pip install ".[sitk,legacy]"` from the checkout.
 
 ```python
+import torch
+import SimpleITK as sitk
 from momo.differentiable import (
     DifferentiablePelvisMotion, PelvisMotionInitialValues,
     preprocess_pelvis_geometry,
 )
 
 # SimpleITK CT and a nonempty bowel surrogate on exactly the same lattice.
+ct = sitk.ReadImage("ct.mha", sitk.sitkFloat32)
+bowel_mask = sitk.ReadImage("bowel_mask.mha")
+reference = torch.from_numpy(sitk.GetArrayFromImage(ct))[None, None].cuda()
+phases = torch.tensor([0.0, 0.25, 0.5, 0.75], device="cuda")
 geometry = preprocess_pelvis_geometry(ct, bowel_mask)
 model = DifferentiablePelvisMotion(
     geometry, reference_phase=0.5,
@@ -43,28 +49,13 @@ is unchanged. Image grids and field conventions must not be mixed.
 
 ## Fit motion
 
-For projection fitting, use `model.warp` followed by the existing
-`CudaProjector`, then backpropagate the projection loss. Geometry and CT can be
-held fixed while optimizing selected motion parameters. The native projector's
-exact voxel adjoint propagates through the CT warp to the pelvis parameters.
+For projection fitting, pass `model.warp` output through an external
+differentiable projector and backpropagate the projection loss.
 
 For fitting supplied displacement fields, the shared `fit_patient_motion`,
 `motion_loss`, `anatomical_region_masks`, and checkpoint APIs accept this model.
 Pelvis regions are `whole_surrogate`, `shell`, `core`, and `fixed`.
 Checkpoints reject incompatible reference phases or model types.
-`simcbct-recon.FixedMotionOperator.from_model` also accepts the model directly.
-
-```bash
-uv run --extra segmentation --extra evaluation --extra cuda-projector \
-  python examples/api_differentiable_pelvis_example.py \
-  --ct /path/to/pelvic_ct.mha --surrogate /path/to/bowel_mask.mha
-```
-
-Omit `--surrogate` to generate it with the existing TotalSegmentator pipeline.
-The example creates controlled projections from pelvic anatomy and recovers an
-AP amplitude initialized at 1 mm toward a known 3 mm target. It saves projection
-stacks, the fitted field and warped volume, model state, and a JSON report.
-This validates the gradient path, not fitting measured clinical motion.
 
 ## Native CUDA validation
 
@@ -77,7 +68,7 @@ from approximately 1.04e-4 to below 1e-9. The minimum sampled fitted Jacobian
 was 0.7447; maximum inverse-composition RMS was below 2e-7 mm.
 
 The run used the RTX 5080 and the original native nearest CUDA projector.
-Artifacts are under `examples/output/pelvis_a002_native_fit/`. This test uses
+The original run outputs are external to this package. This test uses
 simulated projections from real pelvic anatomy, not the case's measured
 projections. The full motion/projector regression selection passed 52 tests.
 

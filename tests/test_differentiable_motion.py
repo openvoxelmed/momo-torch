@@ -163,7 +163,7 @@ def test_legacy_voxel_fields_are_converted_with_explicit_amplitude() -> None:
 
 
 def test_fixed_geometry_preprocessing_uses_physical_mask_metadata() -> None:
-    import SimpleITK as sitk
+    sitk = pytest.importorskip("SimpleITK")
 
     volume = sitk.Image((4, 4, 4), sitk.sitkFloat32)
     volume.SetSpacing((1.0, 1.5, 2.0))
@@ -198,7 +198,7 @@ def test_fixed_geometry_preprocessing_uses_physical_mask_metadata() -> None:
 
 
 def test_thorax_preprocessing_does_not_require_bowel() -> None:
-    import SimpleITK as sitk
+    sitk = pytest.importorskip("SimpleITK")
 
     volume = sitk.Image((4, 4, 4), sitk.sitkFloat32)
     mask = sitk.Image((4, 4, 4), sitk.sitkUInt8)
@@ -272,7 +272,7 @@ def test_by_default_the_learned_trend_moves_the_chest_wall() -> None:
     model, si_trend, _ = _trend_change(0.0)
     assert si_trend[..., :2].abs().min() > 1e-3  # inside
     assert si_trend[..., 5:].abs().min() > 1e-3  # outside: ribs follow the lung
-    assert float(model.physical_parameters()["lung_sliding"]) < 2e-3
+    assert float(model.physical_parameters()["lung_sliding"].detach()) < 2e-3
 
 
 def test_sliding_is_learnable_from_the_chest_wall_motion() -> None:
@@ -300,7 +300,7 @@ def test_old_checkpoints_without_sliding_load_as_sliding(tmp_path) -> None:
     torch.save(payload, path)
     restored = DifferentiableThoraxAbdomenMotion(geometry)
     load_motion_checkpoint(path, restored)
-    assert float(restored.physical_parameters()["lung_sliding"]) > 0.999
+    assert float(restored.physical_parameters()["lung_sliding"].detach()) > 0.999
 
 
 def test_sliding_lung_trend_keeps_only_its_normal_push_outside_the_lung() -> None:
@@ -395,6 +395,8 @@ def test_population_preserves_correlation_bounds_and_round_trips(tmp_path) -> No
 
 
 def test_pytorch_resampler_matches_legacy_cuda_when_available() -> None:
+    if not torch.cuda.is_available():
+        pytest.skip("CUDA unavailable")
     cupy = pytest.importorskip("cupy")
     if cupy.cuda.runtime.getDeviceCount() == 0:
         pytest.skip("CUDA device is unavailable")
