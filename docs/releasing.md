@@ -21,15 +21,15 @@ The distribution is `momo-torch`. Python imports it as `momo`. The first release
 
 Click **Add**. Use only the workflow filename, without the directory. A pending publisher does not reserve the project name. If the project already exists under your control, configure the publisher in that project's settings instead. The first successful upload creates the project and converts the pending publisher into a regular one.
 
-## Release 0.1.0 when ready
+## Release 0.1.1 when ready
 
-1. Check that the release preparation is committed locally. Replace `Unreleased` in the 0.1.0 changelog heading with the actual release date. Confirm the version in `pyproject.toml` is `0.1.0`. Keep unrelated local files out of the commit.
+1. Check that the release preparation is committed locally. Replace `Unreleased` in the 0.1.1 changelog heading with the actual release date. Confirm the version in `pyproject.toml` is `0.1.1`. Keep unrelated local files out of the commit.
 2. Push the prepared main branch, or merge through a pull request if required. Wait for the [CI workflow](https://github.com/openvoxelmed/momo-torch/actions/workflows/ci.yml) to pass for the exact commit you intend to tag.
 
 ```bash
 git switch main
 git add CHANGELOG.md
-git commit -m "Date the MoMo 0.1.0 release"
+git commit -m "Date the MoMo 0.1.1 release"
 git push origin main
 ```
 
@@ -38,16 +38,16 @@ git push origin main
 ```bash
 git fetch origin
 git rev-parse HEAD origin/main
-git tag -a v0.1.0 -m "MoMo 0.1.0"
-git push origin v0.1.0
+git tag -a v0.1.1 -m "MoMo 0.1.1"
+git push origin v0.1.1
 ```
 
-4. Open [New GitHub Release](https://github.com/openvoxelmed/momo-torch/releases/new). Select the existing `v0.1.0` tag, title it **MoMo 0.1.0**, and paste the 0.1.0 changelog section. Leave **Set as a pre-release** unchecked. Save a draft if you want to stop here.
+4. Open [New GitHub Release](https://github.com/openvoxelmed/momo-torch/releases/new). Select the existing `v0.1.1` tag, title it **MoMo 0.1.1**, and paste the 0.1.1 changelog section. Leave **Set as a pre-release** unchecked. Save a draft if you want to stop here.
 5. Click **Publish release** only when ready for public distribution. Follow [Publish to PyPI](https://github.com/openvoxelmed/momo-torch/actions/workflows/publish.yml). It checks the tag, builds and validates the packages, and tests installations on Python 3.11–3.13. Approve the `pypi` deployment if prompted. Only the final upload job can request the short-lived publishing credential.
-6. Verify [momo-torch 0.1.0](https://pypi.org/project/momo-torch/0.1.0/) and run this check in a fresh virtual environment outside the repository.
+6. Verify [momo-torch 0.1.1](https://pypi.org/project/momo-torch/0.1.1/) and run this check in a fresh virtual environment outside the repository.
 
 ```bash
-python -m pip install "momo-torch==0.1.0"
+python -m pip install "momo-torch==0.1.1"
 python -c "import momo, importlib.metadata as m; print(m.version('momo-torch'), momo.__file__)"
 ```
 

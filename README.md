@@ -2,7 +2,7 @@
 
 MoMo generates motion fields in PyTorch for simulating motion artifacts in cone-beam CT (CBCT). Compute anatomical directions once, evaluate displacement at each projection time, then warp the reference volume before projection. Bring your own CBCT projector.
 
-Version 0.1.0 is a lightweight research baseline for controlled respiratory motion. It supports thorax, abdomen and pelvis simulations, differentiable warping and displacement-field fitting. The pelvic model uses a single periodic deformation driven by a surrogate mask. The models do not establish patient-specific physiological accuracy.
+Version 0.1.1 is a lightweight research baseline for controlled respiratory motion. It supports thorax, abdomen and pelvis simulations, differentiable warping and displacement-field fitting. The pelvic model uses a single periodic deformation driven by a surrogate mask. The models do not establish patient-specific physiological accuracy.
 
 ## Install
 
