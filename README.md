@@ -6,12 +6,12 @@ Version 0.1.0 is a lightweight research baseline for controlled respiratory moti
 
 ## Install
 
-Use Python 3.13 or newer with a compatible PyTorch build. From the repository root, run `python -m pip install .`. For an indexed release, use `python -m pip install momo-torch`. Import it as `momo`.
+Use Python 3.11 or newer with a compatible PyTorch build. From the repository root, run `python -m pip install .`. For an indexed release, use `python -m pip install momo-torch`. Import it as `momo`.
 
-| Workflow | Local install | Requirements |
-| --- | --- | --- |
-| Tensor models, heuristics, warping and fitting | `python -m pip install .` | CPU or CUDA |
-| SimpleITK thorax and pelvis preprocessing | `python -m pip install ".[sitk]"` | CPU or CUDA, CT and masks |
+| Workflow | PyPI install | Local install | Requirements |
+| --- | --- | --- | --- |
+| Tensor models, heuristics, warping and fitting | `python -m pip install momo-torch` | `python -m pip install .` | CPU or CUDA |
+| SimpleITK thorax and pelvis preprocessing | `python -m pip install "momo-torch[sitk]"` | `python -m pip install ".[sitk]"` | CPU or CUDA, CT and masks |
 
 ## Simulate a moving object on CPU
 
@@ -46,12 +46,20 @@ assert moving[1, 0, 10, 6, 6] > 0.99
 
 The heuristic builders produce **pull** fields for direct use with `warp_volume`. The differentiable fitting models produce **forward** fields. Both have shape `(T,D,H,W,3)` for a vector of times or phases, with components in world/LPS (x, y, z) millimetres. The fitting models' `warp` method handles inversion. For large scans, evaluate small groups of views to limit memory use.
 
-See `docs/differentiable-motion.md` and `docs/differentiable-pelvis.md` in the source distribution. The real-data examples require external inputs. MoMo was extracted from [simcbctgenerator](https://github.com/openvoxelmed/simcbctgenerator).
+See [differentiable-motion.md](https://github.com/openvoxelmed/momo-torch/blob/main/docs/differentiable-motion.md) and [differentiable-pelvis.md](https://github.com/openvoxelmed/momo-torch/blob/main/docs/differentiable-pelvis.md) in the [repository](https://github.com/openvoxelmed/momo-torch) or source distribution. The real-data [examples](https://github.com/openvoxelmed/momo-torch/tree/main/examples) require external inputs. MoMo was extracted from [simcbctgenerator](https://github.com/openvoxelmed/simcbctgenerator).
 
 ## Tests
 
 From a checkout, run `uv run pytest -q -rs` for the core suite, or `uv run --all-extras pytest -q -rs` to include SimpleITK preprocessing tests. The project uv configuration selects the CUDA 12.8 torch index; optional CUDA parity tests run automatically when a compatible GPU is available. Check the skip summary for skipped optional integrations.
 
+## Links
+
+- [Repository](https://github.com/openvoxelmed/momo-torch)
+- [Documentation](https://github.com/openvoxelmed/momo-torch#readme)
+- [Issues](https://github.com/openvoxelmed/momo-torch/issues)
+- [Changelog](https://github.com/openvoxelmed/momo-torch/blob/main/CHANGELOG.md)
+- [Releases](https://github.com/openvoxelmed/momo-torch/releases)
+
 ## License
 
-MoMo is licensed under Apache 2.0.
+MoMo is licensed under [Apache-2.0](https://github.com/openvoxelmed/momo-torch/blob/main/LICENSE).

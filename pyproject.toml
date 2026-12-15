@@ -3,8 +3,9 @@ name = "momo-torch"
 version = "0.1.0"
 description = "Differentiable, anatomy-conditioned motion models in PyTorch"
 readme = "README.md"
-requires-python = ">=3.13"
-license = { text = "Apache-2.0" }
+requires-python = ">=3.11"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
 authors = [
     { name = "Lukas Zimmermann" },
     { name = "Michael Rauter" },
@@ -16,8 +17,9 @@ keywords = ["motion modeling", "deformable registration", "respiratory motion", 
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Intended Audience :: Science/Research",
-    "License :: OSI Approved :: Apache Software License",
     "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Topic :: Scientific/Engineering :: Medical Science Apps.",
     "Topic :: Scientific/Engineering :: Image Processing",
@@ -32,8 +34,15 @@ sitk = [
     "SimpleITK>=2.4",
 ]
 
+[project.urls]
+Homepage = "https://github.com/openvoxelmed/momo-torch"
+Repository = "https://github.com/openvoxelmed/momo-torch"
+Documentation = "https://github.com/openvoxelmed/momo-torch#readme"
+Issues = "https://github.com/openvoxelmed/momo-torch/issues"
+Changelog = "https://github.com/openvoxelmed/momo-torch/blob/main/CHANGELOG.md"
+
 [build-system]
-requires = ["hatchling"]
+requires = ["hatchling>=1.27"]
 build-backend = "hatchling.build"
 
 [dependency-groups]
@@ -64,6 +73,7 @@ include = [
     "/examples/api_differentiable_motion_example.py",
     "/examples/deepinv_motion_cbct_example.py",
     "/README.md",
+    "/CHANGELOG.md",
     "/LICENSE",
     "/uv.lock",
 ]

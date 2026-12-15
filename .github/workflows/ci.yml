@@ -1,0 +1,114 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: CPU tests (Python ${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12", "3.13"]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Build sdist and wheel
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m venv "${RUNNER_TEMP}/build-venv"
+          "${RUNNER_TEMP}/build-venv/bin/python" -m pip install --upgrade pip build "twine>=6.1"
+          "${RUNNER_TEMP}/build-venv/bin/python" -m build
+          "${RUNNER_TEMP}/build-venv/bin/twine" check --strict dist/*
+
+      - name: Install CPU PyTorch and built wheel (core)
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          wheels=(dist/*.whl)
+          if [ "${#wheels[@]}" -ne 1 ]; then
+            echo "Expected exactly one wheel in dist/, found ${#wheels[@]}" >&2
+            exit 1
+          fi
+          python -m venv "${RUNNER_TEMP}/test-venv"
+          "${RUNNER_TEMP}/test-venv/bin/python" -m pip install --upgrade pip
+          "${RUNNER_TEMP}/test-venv/bin/python" -m pip install --index-url https://download.pytorch.org/whl/cpu "torch>=2.9"
+          "${RUNNER_TEMP}/test-venv/bin/python" -m pip install "${wheels[0]}" pytest
+
+      - name: Stage tests outside checkout
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "${RUNNER_TEMP}/outside-checkout"
+          cp -r tests "${RUNNER_TEMP}/outside-checkout/tests"
+
+      - name: Verify installed wheel and run core tests outside checkout
+        shell: bash
+        working-directory: ${{ runner.temp }}/outside-checkout
+        run: |
+          set -euo pipefail
+          "${RUNNER_TEMP}/test-venv/bin/python" - <<'PY'
+          import importlib.util
+          import os
+          import pathlib
+          import torch
+          import momo
+
+          mod_path = pathlib.Path(momo.__file__).resolve()
+          workspace = pathlib.Path(os.environ["GITHUB_WORKSPACE"]).resolve()
+          assert workspace not in mod_path.parents, f"Imported momo from checkout: {mod_path}"
+          assert torch.version.cuda is None, f"Expected CPU PyTorch, got CUDA {torch.version.cuda}"
+          assert importlib.util.find_spec("SimpleITK") is None, "SimpleITK should not be installed in core environment"
+          print(f"momo: {mod_path}")
+          print(f"torch: {torch.__version__} (cpu)")
+          PY
+          "${RUNNER_TEMP}/test-venv/bin/pytest" -q -rs tests
+
+      - name: Install optional sitk extra
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          wheels=(dist/*.whl)
+          "${RUNNER_TEMP}/test-venv/bin/python" -m pip install "${wheels[0]}[sitk]"
+
+      - name: Verify sitk extra and run full tests outside checkout
+        shell: bash
+        working-directory: ${{ runner.temp }}/outside-checkout
+        run: |
+          set -euo pipefail
+          "${RUNNER_TEMP}/test-venv/bin/python" - <<'PY'
+          import os
+          import pathlib
+          import SimpleITK as sitk
+          import torch
+          import momo
+
+          mod_path = pathlib.Path(momo.__file__).resolve()
+          workspace = pathlib.Path(os.environ["GITHUB_WORKSPACE"]).resolve()
+          assert workspace not in mod_path.parents, f"Imported momo from checkout: {mod_path}"
+          assert torch.version.cuda is None, f"Expected CPU PyTorch, got CUDA {torch.version.cuda}"
+          print(f"momo: {mod_path}")
+          print(f"SimpleITK: {sitk.__version__}")
+          PY
+          "${RUNNER_TEMP}/test-venv/bin/pytest" -q -rs tests

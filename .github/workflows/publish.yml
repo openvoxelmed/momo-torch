@@ -1,0 +1,242 @@
+# Publish momo-torch to PyPI using Trusted Publishing (OIDC, no long-lived secrets).
+#
+# Maintainer setup (one-time):
+# 1. On PyPI (Account -> Publishing -> Add a new pending publisher, or Project -> Settings -> Publishing):
+#    - PyPI Project Name: momo-torch
+#    - Owner: openvoxelmed
+#    - Repository name: momo-torch
+#    - Workflow name: publish.yml
+#    - Environment name: pypi
+# 2. On GitHub (Repository Settings -> Environments):
+#    - Create an environment named `pypi` (recommended: require reviewer approval and restrict to `v*` tags).
+# 3. To release version X.Y.Z:
+#    - Ensure pyproject.toml version is X.Y.Z and CHANGELOG.md is updated.
+#    - Push annotated tag `vX.Y.Z` and publish a GitHub Release for that tag.
+
+name: Publish to PyPI
+
+on:
+  release:
+    types: [published]
+
+permissions: {}
+
+jobs:
+  build:
+    name: Verify tag and build distributions
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.verify.outputs.version }}
+
+    steps:
+      - name: Checkout release tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Verify release tag matches pyproject.toml version
+        id: verify
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import os
+          import tomllib
+
+          with open("pyproject.toml", "rb") as f:
+              version = tomllib.load(f)["project"]["version"]
+          tag = os.environ["RELEASE_TAG"]
+          expected_tag = f"v{version}"
+          if tag != expected_tag:
+              raise SystemExit(
+                  f"Release tag {tag!r} does not match pyproject.toml version {version!r} "
+                  f"(expected {expected_tag!r})"
+              )
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"version={version}\n")
+          print(f"Verified release tag {tag} matches pyproject.toml version {version}")
+          PY
+
+      - name: Build and validate sdist and wheel
+        shell: bash
+        env:
+          EXPECTED_VERSION: ${{ steps.verify.outputs.version }}
+        run: |
+          set -euo pipefail
+          python -m venv "${RUNNER_TEMP}/build-venv"
+          "${RUNNER_TEMP}/build-venv/bin/python" -m pip install --upgrade pip build "twine>=6.1"
+          "${RUNNER_TEMP}/build-venv/bin/python" -m build
+          "${RUNNER_TEMP}/build-venv/bin/twine" check --strict dist/*
+          "${RUNNER_TEMP}/build-venv/bin/python" - <<'PY'
+          import os
+          import pathlib
+          import tarfile
+          import zipfile
+
+          expected = os.environ["EXPECTED_VERSION"]
+          dist = pathlib.Path("dist")
+          wheels = list(dist.glob("*.whl"))
+          sdists = list(dist.glob("*.tar.gz"))
+          assert len(wheels) == 1, f"Expected 1 wheel, found {wheels}"
+          assert len(sdists) == 1, f"Expected 1 sdist, found {sdists}"
+
+          with zipfile.ZipFile(wheels[0]) as zf:
+              meta_names = [n for n in zf.namelist() if n.endswith(".dist-info/METADATA")]
+              assert len(meta_names) == 1, f"Unexpected METADATA entries: {meta_names}"
+              meta_lines = zf.read(meta_names[0]).decode("utf-8").splitlines()
+              assert f"Version: {expected}" in meta_lines, f"Wheel version mismatch for {expected}"
+
+          with tarfile.open(sdists[0], "r:gz") as tf:
+              members = tf.getnames()
+              for required in ("README.md", "LICENSE", "CHANGELOG.md", "pyproject.toml"):
+                  assert any(m.endswith(f"/{required}") for m in members), f"Missing {required} in sdist"
+              pkg_info = [m for m in members if m.endswith("/PKG-INFO") and m.count("/") == 1]
+              assert len(pkg_info) == 1, f"Unexpected PKG-INFO entries: {pkg_info}"
+              pkg_lines = tf.extractfile(pkg_info[0]).read().decode("utf-8").splitlines()
+              assert f"Version: {expected}" in pkg_lines, f"Sdist version mismatch for {expected}"
+
+          print(f"Verified artifacts: {wheels[0].name}, {sdists[0].name}")
+          PY
+
+      - name: Upload built distributions
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-dists
+          path: dist/
+          retention-days: 7
+
+  test-artifacts:
+    name: Test release artifacts (Python ${{ matrix.python-version }})
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12", "3.13"]
+
+    steps:
+      - name: Checkout release tag for test suite
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Download built distributions
+        uses: actions/download-artifact@v4
+        with:
+          name: release-dists
+          path: dist/
+
+      - name: Stage tests outside checkout
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "${RUNNER_TEMP}/outside-checkout"
+          cp -r tests "${RUNNER_TEMP}/outside-checkout/tests"
+
+      - name: Test built wheel outside checkout (core and sitk)
+        shell: bash
+        env:
+          EXPECTED_VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          wheels=("${GITHUB_WORKSPACE}"/dist/*.whl)
+          test "${#wheels[@]}" -eq 1
+
+          python -m venv "${RUNNER_TEMP}/wheel-venv"
+          "${RUNNER_TEMP}/wheel-venv/bin/python" -m pip install --upgrade pip
+          "${RUNNER_TEMP}/wheel-venv/bin/python" -m pip install --index-url https://download.pytorch.org/whl/cpu "torch>=2.9"
+          "${RUNNER_TEMP}/wheel-venv/bin/python" -m pip install "${wheels[0]}" pytest
+
+          cd "${RUNNER_TEMP}/outside-checkout"
+          "${RUNNER_TEMP}/wheel-venv/bin/python" - <<'PY'
+          import importlib.metadata
+          import importlib.util
+          import os
+          import pathlib
+          import torch
+          import momo
+
+          mod_path = pathlib.Path(momo.__file__).resolve()
+          workspace = pathlib.Path(os.environ["GITHUB_WORKSPACE"]).resolve()
+          assert workspace not in mod_path.parents, f"Imported momo from checkout: {mod_path}"
+          assert importlib.metadata.version("momo-torch") == os.environ["EXPECTED_VERSION"]
+          assert torch.version.cuda is None, f"Expected CPU PyTorch, got CUDA {torch.version.cuda}"
+          assert importlib.util.find_spec("SimpleITK") is None
+          PY
+          "${RUNNER_TEMP}/wheel-venv/bin/pytest" -q -rs tests
+
+          "${RUNNER_TEMP}/wheel-venv/bin/python" -m pip install "${wheels[0]}[sitk]"
+          "${RUNNER_TEMP}/wheel-venv/bin/python" - <<'PY'
+          import SimpleITK as sitk
+          print(f"SimpleITK: {sitk.__version__}")
+          PY
+          "${RUNNER_TEMP}/wheel-venv/bin/pytest" -q -rs tests
+
+      - name: Test built sdist outside checkout
+        shell: bash
+        env:
+          EXPECTED_VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          sdists=("${GITHUB_WORKSPACE}"/dist/*.tar.gz)
+          test "${#sdists[@]}" -eq 1
+
+          python -m venv "${RUNNER_TEMP}/sdist-venv"
+          "${RUNNER_TEMP}/sdist-venv/bin/python" -m pip install --upgrade pip
+          "${RUNNER_TEMP}/sdist-venv/bin/python" -m pip install --index-url https://download.pytorch.org/whl/cpu "torch>=2.9"
+
+          cd "${RUNNER_TEMP}/outside-checkout"
+          "${RUNNER_TEMP}/sdist-venv/bin/python" -m pip install "${sdists[0]}" pytest
+          "${RUNNER_TEMP}/sdist-venv/bin/python" - <<'PY'
+          import importlib.metadata
+          import os
+          import pathlib
+          import torch
+          import momo
+
+          mod_path = pathlib.Path(momo.__file__).resolve()
+          workspace = pathlib.Path(os.environ["GITHUB_WORKSPACE"]).resolve()
+          assert workspace not in mod_path.parents, f"Imported momo from checkout: {mod_path}"
+          assert importlib.metadata.version("momo-torch") == os.environ["EXPECTED_VERSION"]
+          assert torch.version.cuda is None, f"Expected CPU PyTorch, got CUDA {torch.version.cuda}"
+          PY
+          "${RUNNER_TEMP}/sdist-venv/bin/pytest" -q -rs tests
+
+  publish:
+    if: github.repository == 'openvoxelmed/momo-torch' && !github.event.release.prerelease
+    name: Publish to PyPI
+    needs: [build, test-artifacts]
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/p/momo-torch
+    permissions:
+      id-token: write
+
+    steps:
+      - name: Download built distributions
+        uses: actions/download-artifact@v4
+        with:
+          name: release-dists
+          path: dist/
+
+      - name: Publish distributions to PyPI
+        uses: pypa/gh-action-pypi-publish@release/v1
