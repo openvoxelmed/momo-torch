@@ -163,10 +163,10 @@ def preprocess_fixed_geometry(
 ) -> FixedMotionGeometry:
     """Build fixed tensors from SimpleITK masks and propagated world bases.
 
-    Morphology and legacy propagation remain outside autograd. The supplied
+    Morphology and direction propagation remain outside autograd. The supplied
     bases must already be dimensionless world/LPS displacement-per-mm fields;
-    use :meth:`FixedMotionGeometry.from_legacy_voxel_bases` at the legacy
-    voxel-vector boundary.
+    use :meth:`FixedMotionGeometry.from_legacy_voxel_bases` when converting
+    voxel-vector fields.
 
     For thorax-only inputs, omit ``abdomen_basis`` and the bowel mask, then
     construct the model with ``enable_abdomen=False``. Abdomen tensors are

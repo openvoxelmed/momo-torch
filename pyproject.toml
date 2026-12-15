@@ -31,9 +31,6 @@ dependencies = [
 sitk = [
     "SimpleITK>=2.4",
 ]
-legacy = [
-    "cupy-cuda12x>=13.4.1",
-]
 
 [build-system]
 requires = ["hatchling"]

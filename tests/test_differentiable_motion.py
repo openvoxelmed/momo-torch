@@ -394,38 +394,46 @@ def test_population_preserves_correlation_bounds_and_round_trips(tmp_path) -> No
     assert torch.equal(restored.mean, population.mean)
 
 
-def test_pytorch_resampler_matches_legacy_cuda_when_available() -> None:
-    if not torch.cuda.is_available():
-        pytest.skip("CUDA unavailable")
-    cupy = pytest.importorskip("cupy")
-    if cupy.cuda.runtime.getDeviceCount() == 0:
-        pytest.skip("CUDA device is unavailable")
-    import numpy as np
+def test_warp_volume_matches_analytic_trilinear_interpolation_and_padding() -> None:
+    shape = (5, 6, 7)
+    spacing = torch.tensor((1.5, 2.0, 2.5))
+    direction = torch.tensor(((0.0, -1.0, 0.0), (1.0, 0.0, 0.0), (0.0, 0.0, 1.0)))
+    z, y, x = torch.meshgrid(
+        *(torch.arange(n, dtype=torch.float32) for n in shape), indexing="ij"
+    )
+    # A trilinear polynomial is interpolated exactly by trilinear sampling in the interior.
+    def poly(xi, yi, zi):
+        return 3.0 * xi - 2.0 * yi + 5.0 * zi + 0.5 * xi * yi - 0.25 * yi * zi + 1.0
+    volume = poly(x, y, z)
+    voxel_shift = torch.tensor((0.25, -0.125, 0.5))
+    world_shift = (voxel_shift * spacing) @ direction.T
+    field = world_shift.reshape(1, 1, 1, 1, 3).expand(1, *shape, 3)
 
-    from momo.legacy.apply_motion_field import ApplyMotionField
+    warped = warp_volume(volume[None, None], field, spacing, direction)[0, 0]
+    expected = poly(x + voxel_shift[0], y + voxel_shift[1], z + voxel_shift[2])
+    torch.testing.assert_close(warped[1:-1, 1:-1, 1:-1], expected[1:-1, 1:-1, 1:-1], atol=1e-5, rtol=0)
 
-    rng = np.random.default_rng(7)
-    volume = rng.normal(size=(5, 6, 7)).astype(np.float32)
-    field = np.zeros((5, 6, 7, 3), dtype=np.float32)
-    field[..., 0] = 0.25
-    # CUDA texture interpolation quantizes fractional coordinates to 1/256.
-    # Use exactly representable offsets to test convention parity separately
-    # from that implementation-specific precision limit.
-    field[..., 1] = -0.125
-    legacy = ApplyMotionField(volume)
-    try:
-        legacy.setMotionField(field)
-        legacy.resampleVolume()
-        cuda_result = legacy.getResampledVolumeAsArray()
-    finally:
-        legacy.free()
-    torch_result = warp_volume(
-        torch.from_numpy(volume)[None, None],
-        torch.from_numpy(field)[None],
-        (1.0, 1.0, 1.0),
-        torch.eye(3),
-    )[0, 0]
-    assert np.allclose(torch_result.numpy(), cuda_result, atol=2e-5)
+    large_shift = torch.tensor((100.0, 0.0, 0.0)).reshape(1, 1, 1, 1, 3).expand(1, *shape, 3)
+    zeros_padded = warp_volume(volume[None, None], large_shift, spacing, direction, padding_mode="zeros")
+    assert torch.count_nonzero(zeros_padded) == 0
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA unavailable")
+def test_warp_and_invert_gpu_matches_cpu() -> None:
+    shape = (5, 6, 7)
+    spacing = torch.tensor((1.5, 2.0, 2.5))
+    direction = torch.tensor(((0.0, -1.0, 0.0), (1.0, 0.0, 0.0), (0.0, 0.0, 1.0)))
+    generator = torch.Generator().manual_seed(7)
+    volume = torch.randn((1, 1, *shape), generator=generator)
+    field = 0.2 * torch.randn((1, *shape, 3), generator=generator)
+
+    cpu_inv = invert_displacement(field, spacing, direction, iterations=10)
+    gpu_inv = invert_displacement(field.cuda(), spacing.cuda(), direction.cuda(), iterations=10)
+    torch.testing.assert_close(gpu_inv.cpu(), cpu_inv, atol=1e-5, rtol=1e-5)
+
+    cpu_warp = warp_volume(volume, cpu_inv, spacing, direction)
+    gpu_warp = warp_volume(volume.cuda(), gpu_inv, spacing.cuda(), direction.cuda())
+    torch.testing.assert_close(gpu_warp.cpu(), cpu_warp, atol=1e-5, rtol=1e-5)
 
 
 def test_public_motion_import_does_not_load_simulation_dependencies() -> None:
@@ -435,7 +443,11 @@ def test_public_motion_import_does_not_load_simulation_dependencies() -> None:
             "-c",
             """
 import sys
-from momo.differentiable import DifferentiableThoraxAbdomenMotion
+from momo.differentiable import (
+    DifferentiablePelvisMotion,
+    DifferentiableThoraxAbdomenMotion,
+    preprocess_pelvis_geometry,
+)
 assert not {'cupy', 'itk', 'SimpleITK'} & sys.modules.keys()
 """,
         ],

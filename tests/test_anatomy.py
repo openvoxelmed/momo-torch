@@ -82,3 +82,44 @@ def test_bounded_distance_transform_is_exact_up_to_the_bound(spacing: tuple[floa
     bounded = anatomy.distance_transform(mask, spacing, max_distance=2.0)
     near = full <= 2.0
     assert torch.equal(bounded[near], full[near]) and (bounded[~near] > 2.0).all()
+
+
+def test_open_and_close_sphere_handle_empty_masks() -> None:
+    empty = torch.zeros((6, 6, 6), dtype=torch.bool)
+    assert not anatomy.open_sphere(empty, (1.0, 1.0, 1.0), 2.0).any()
+    assert not anatomy.close_sphere(empty, (1.0, 1.0, 1.0), 2.0).any()
+    speck = empty.clone()
+    speck[3, 3, 3] = True
+    assert not anatomy.open_sphere(speck, (1.0, 1.0, 1.0), 2.0).any()
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA unavailable")
+def test_anatomy_primitives_gpu_matches_cpu() -> None:
+    mask = _blob((10, 11, 12), seed=3)
+    spacing = (0.8, 1.0, 2.5)
+    torch.testing.assert_close(
+        anatomy.signed_distance(mask.cuda(), spacing).cpu(),
+        anatomy.signed_distance(mask, spacing),
+        atol=1e-5,
+        rtol=1e-5,
+    )
+    assert torch.equal(
+        anatomy.open_sphere(mask.cuda(), spacing, 1.5).cpu(),
+        anatomy.open_sphere(mask, spacing, 1.5),
+    )
+    assert torch.equal(
+        anatomy.close_sphere(mask.cuda(), spacing, 1.5).cpu(),
+        anatomy.close_sphere(mask, spacing, 1.5),
+    )
+    surface = mask ^ anatomy.erode(mask)
+    normals_cpu, valid_cpu = anatomy.surface_normals(mask.float(), surface, spacing, 0.1)
+    normals_gpu, valid_gpu = anatomy.surface_normals(mask.cuda().float(), surface.cuda(), spacing, 0.1)
+    assert torch.equal(valid_gpu.cpu(), valid_cpu)
+    torch.testing.assert_close(normals_gpu.cpu(), normals_cpu, atol=1e-5, rtol=1e-5)
+    radius_cpu = anatomy.signed_distance(valid_cpu).abs()
+    torch.testing.assert_close(
+        anatomy.propagate(normals_gpu, valid_gpu, radius_cpu.cuda()).cpu(),
+        anatomy.propagate(normals_cpu, valid_cpu, radius_cpu),
+        atol=1e-5,
+        rtol=1e-5,
+    )

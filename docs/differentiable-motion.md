@@ -105,8 +105,8 @@ for _ in range(100):
 
 Supply an external differentiable `projector` with the
 CT geometry and detector dimensions. Supply one CT volume and one set of
-camera-to-world matrices and intrinsics per view. The legacy
-NumPy/CuPy projection pipeline does not provide autograd.
+camera-to-world matrices and intrinsics per view. The projector must
+preserve gradients with respect to its input volume.
 Keep the CT, projection targets, and model on the same device
 and dtype; converting predicted data to NumPy breaks the gradient path.
 `fit_patient_motion` fits displacement targets; use a custom loss loop like
@@ -117,7 +117,7 @@ gates, rather than independent vectors at every voxel. `model(phases)` remains
 available for composing other differentiable operations and regularizers.
 The heart term follows respiratory timing; it is not an independent cardiac
 cycle. This is an anatomy-conditioned model, not an exact differentiable copy
-of the legacy propagation algorithm.
+of the discrete heuristic propagation algorithm.
 
 Lung sliding is a learnable weight (`lung_sliding` in `physical_parameters()`).
 At 0, the default (`MotionModelInitialValues(sliding=0.0)`), the ribs and chest

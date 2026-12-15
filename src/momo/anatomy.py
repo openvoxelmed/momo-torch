@@ -1,8 +1,7 @@
-"""Torch morphology and direction propagation for the heuristic motion models.
+"""PyTorch morphology and direction propagation for the heuristic motion models.
 
 Masks and volumes are ``(D,H,W)`` tensors in array order. ``spacing`` is
-``(x, y, z)`` in mm, as returned by SimpleITK's ``GetSpacing()``. Every
-operation reproduces its CuPy/CUDA counterpart in ``momo.legacy``.
+``(x, y, z)`` in mm, as returned by SimpleITK's ``GetSpacing()``.
 """
 
 from collections.abc import Sequence
@@ -95,12 +94,18 @@ def border_distance(
 
 def open_sphere(mask: Tensor, spacing: Spacing, radius: float) -> Tensor:
     """Erode then dilate by a ball of ``radius`` mm."""
+    if not mask.any() or mask.all():
+        return mask.clone()
     mask = border_distance(mask, spacing, radius + 1) - 0.5 >= radius
+    if not mask.any():
+        return mask
     return border_distance(mask, spacing, radius + 1) + 0.5 >= -radius
 
 
 def close_sphere(mask: Tensor, spacing: Spacing, radius: float) -> Tensor:
     """Dilate then erode by a ball of ``radius`` mm, zero-padding the border first."""
+    if not mask.any():
+        return mask.clone()
     pad = [ceil(radius / s) for s in spacing]  # (x, y, z)
     padded = F.pad(mask, (pad[0], pad[0], pad[1], pad[1], pad[2], pad[2]))
     padded = border_distance(padded, spacing, radius + 1) + 0.5 >= -radius

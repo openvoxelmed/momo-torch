@@ -1,11 +1,11 @@
-"""Anatomy-driven heuristic motion models, ported from the legacy CuPy simulator.
+"""Anatomy-driven heuristic motion models and shared PyTorch anatomy preprocessing.
 
-The ``*_fields`` functions reproduce ``momo.legacy``'s ``computeMotionDeformation``
-in torch and return its fields in the legacy convention: ``(x, y, z)``
-displacements in voxels that pull the reference CT, ``moving(p) = ct(p + u(p))``.
-The ``*_motion`` builders turn them into composable motion models whose fields
-are the same pull displacements in world/LPS mm, ready for ``warp_volume``.
-Each organ is its own term; how the terms are merged is the composition.
+The ``*_fields`` functions return motion fields in the voxel pull convention:
+``(x, y, z)`` displacements in voxels that pull the reference CT,
+``moving(p) = ct(p + u(p))``. The ``*_motion`` builders turn them into
+composable motion models whose fields are the same pull displacements in
+world/LPS mm, ready for ``warp_volume``. Each organ is its own term; how the
+terms are merged is the composition.
 """
 
 from collections.abc import Sequence
@@ -48,7 +48,7 @@ def _surface_directions(volume: Tensor, surface: Tensor, spacing, min_gradient: 
 
 @dataclass(frozen=True)
 class ThoraxParameters:
-    """Legacy ``MotionDeformationModelThorax.ParamsMotionDeformation`` defaults."""
+    """Parameters for thorax heuristic motion fields."""
 
     min_gradient_heart: float = -200.0
     min_gradient_lung: float = -800.0
@@ -94,11 +94,11 @@ def thorax_fields(
 ) -> dict[str, Tensor]:
     """Unit-state lung and heart fields and the mobility weight (0 on the spine).
 
-    ``lung_support``/``heart_support`` are the legacy breathing/heart
-    amplitudes: they set, in voxels, how far motion extends beyond the organ
-    surface before fading out. They do not scale the displacement.
-    ``direction`` is the image direction matrix; it is only used to find which
-    end of the lung is the apex (default: the last slice is superior).
+    ``lung_support``/``heart_support`` set, in voxels, how far motion extends
+    beyond the organ surface before fading out. They do not scale the
+    displacement. ``direction`` is the image direction matrix; it is only used
+    to find which end of the lung is the apex (default: the last slice is
+    superior).
     """
     p = parameters or ThoraxParameters()
     directions, weight = _organ_directions(heart, spacing, heart_support, p.heart_blend, p.min_gradient_heart, p)
@@ -124,7 +124,7 @@ def thorax_fields(
 
 @dataclass(frozen=True)
 class PelvisParameters:
-    """Legacy ``MotionDeformationModelPelvis.ParamsMotionDeformation`` defaults."""
+    """Parameters for pelvis anatomy preprocessing and heuristic motion fields."""
 
     min_gradient: float = 200.0
     support_factor: float = 8.0
@@ -142,29 +142,42 @@ class PelvisParameters:
     alignment_boost: float = 1.1
 
 
-def pelvis_fields(
+def pelvis_anatomy(
     ct: Tensor,
     surrogate: Tensor,
     spacing: Sequence[float],
     *,
-    amplitude: float,
     parameters: PelvisParameters | None = None,
+    surrogate_max_distance: float = torch.inf,
+    no_deformation_max_distance: float = torch.inf,
 ) -> dict[str, Tensor]:
-    """Direction field, its spatial weight and the mobility weight around a surrogate.
+    """Shared PyTorch pelvis anatomy preprocessing: directions, signed distances, and masks.
 
-    The legacy displacement at unit state is
-    ``direction * (amplitude * weight * mobility)`` voxels. The support reaches
-    ``support_factor * amplitude`` mm beyond the surrogate and fades over
-    ``amplitude`` mm.
+    Returns dimensionless image-axis motion ``direction`` (with preferred-direction
+    attenuation), positive-inside ``surrogate_signed_distance`` and
+    ``no_deformation_signed_distance`` in mm (full signed distances by default),
+    and the ``body``, ``bone``, ``distant``, and ``no_deformation`` boolean masks.
+    For a uniformly fixed or mobile grid, the fixed distance is zero or a
+    large negative constant respectively, since there is no interface.
     """
     p = parameters or PelvisParameters()
     ct = ct.float()
+    surrogate = surrogate.to(device=ct.device, dtype=torch.bool)
+    if ct.ndim != 3 or surrogate.shape != ct.shape:
+        raise ValueError("surrogate must match the CT spatial shape")
+    if not surrogate.any():
+        raise ValueError("surrogate mask is empty")
+
+    if surrogate.all():
+        raise ValueError("surrogate needs a background voxel")
     surrogate_distance = signed_distance(
-        surrogate, spacing, max(p.distant_threshold, p.support_factor * amplitude)
+        surrogate, spacing, max(surrogate_max_distance, p.distant_threshold)
     )
 
     body = open_sphere((ct >= p.body_threshold) & (ct <= 10000), spacing, p.opening_radius)
     body = close_sphere(body | surrogate, spacing, p.closing_radius)
+    if body.all() or not body.any():
+        raise ValueError("pelvis preprocessing requires a visible body surface")
     body_distance = signed_distance(body, spacing, p.min_bone_depth)
     surface = body ^ erode(body)
     values = torch.where(body, ct, -1000.0)
@@ -180,14 +193,68 @@ def pelvis_fields(
 
     bone = (ct >= p.bone_threshold) & (ct <= 10000) & (body_distance >= p.min_bone_depth)
     distant = body & (surrogate_distance < -p.distant_threshold)
-    fixed = (signed_distance(bone, spacing, p.bone_margin) >= -p.bone_margin) | (
-        signed_distance(distant, spacing, p.distant_margin) >= p.distant_margin
-    )
-    support = signed_distance(surrogate_distance >= -p.support_factor * amplitude, spacing, amplitude)
+    # Empty masks are common in cropped scans. They contribute no fixed tissue.
+    no_deformation = torch.zeros_like(body)
+    if bone.any():
+        no_deformation |= signed_distance(bone, spacing, abs(p.bone_margin)) >= -p.bone_margin
+    if distant.any():
+        no_deformation |= signed_distance(distant, spacing, abs(p.distant_margin)) >= p.distant_margin
+
+    if no_deformation.all():
+        no_deformation_distance = torch.zeros_like(ct)
+    elif no_deformation.any():
+        no_deformation_distance = signed_distance(no_deformation, spacing, no_deformation_max_distance)
+    else:
+        # A finite proxy for minus infinity keeps the learnable blend saturated
+        # at full mobility without introducing infinities into its gradients.
+        no_deformation_distance = torch.full_like(ct, -max(1e6, p.fixed_blend))
     return {
         "direction": directions,
-        "weight": _ramp(support, 0.0, amplitude),
-        "mobility": 1 - _fixed(fixed, spacing, p.fixed_blend),
+        "surrogate_signed_distance": surrogate_distance,
+        "no_deformation_signed_distance": no_deformation_distance,
+        "body": body,
+        "bone": bone,
+        "distant": distant,
+        "no_deformation": no_deformation,
+    }
+
+
+def pelvis_fields(
+    ct: Tensor,
+    surrogate: Tensor,
+    spacing: Sequence[float],
+    *,
+    amplitude: float,
+    parameters: PelvisParameters | None = None,
+) -> dict[str, Tensor]:
+    """Direction field, its spatial weight and the mobility weight around a surrogate.
+
+    The displacement at unit state is
+    ``direction * (amplitude * weight * mobility)`` voxels. The support reaches
+    ``support_factor * amplitude`` mm beyond the surrogate and fades over
+    ``amplitude`` mm.
+    """
+    p = parameters or PelvisParameters()
+    anatomy = pelvis_anatomy(
+        ct,
+        surrogate,
+        spacing,
+        parameters=p,
+        surrogate_max_distance=max(p.distant_threshold, p.support_factor * amplitude),
+        no_deformation_max_distance=p.fixed_blend,
+    )
+    support_mask = anatomy["surrogate_signed_distance"] >= -p.support_factor * amplitude
+    if support_mask.all():
+        weight = torch.ones_like(anatomy["surrogate_signed_distance"])
+    else:
+        support = signed_distance(support_mask, spacing, amplitude)
+        weight = _ramp(support, 0.0, amplitude)
+    no_deformation_distance = anatomy["no_deformation_signed_distance"]
+    fixed_weight = _ramp(no_deformation_distance, 0.0, p.fixed_blend)
+    return {
+        "direction": anatomy["direction"],
+        "weight": weight,
+        "mobility": 1 - fixed_weight,
     }
 
 

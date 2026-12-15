@@ -1,9 +1,10 @@
 """Differentiable pelvis motion over fixed patient-specific anatomical inputs.
 
-The legacy CuPy preprocessing supplies propagated image-axis directions and
-signed distances. The new model uses physical world/LPS millimetres, smooth
-surrogate support, and reference-anchored forward fields. It does not reproduce
-the legacy amplitude-dependent hard support or voxel-displacement convention.
+Shared PyTorch anatomy preprocessing in :mod:`momo.heuristics` supplies
+propagated image-axis directions and full signed distances on CPU or CUDA. This
+model uses physical world/LPS millimetres, smooth surrogate support, and
+reference-anchored forward fields rather than the heuristic model's
+amplitude-dependent hard support or voxel-displacement convention.
 """
 
 from dataclasses import dataclass
@@ -15,6 +16,7 @@ from torch import Tensor, nn
 
 from .differentiable_motion import _inverse_softplus
 from .field_operations import invert_displacement, warp_volume
+from .heuristics import PelvisParameters, pelvis_anatomy
 
 
 @dataclass(frozen=True)
@@ -55,22 +57,27 @@ class FixedPelvisMotionGeometry:
         return tuple(self.motion_basis.shape[:3])
 
 
-def preprocess_pelvis_geometry(volume, surrogate_mask, *, legacy_parameters=None):
-    """Run the established pelvis basis preparation once (requires CUDA).
+def preprocess_pelvis_geometry(
+    volume,
+    surrogate_mask,
+    *,
+    parameters: PelvisParameters | None = None,
+    device: torch.device | str | None = None,
+) -> FixedPelvisMotionGeometry:
+    """Run the PyTorch pelvis anatomy preparation once on CPU or CUDA.
 
-    Both inputs are SimpleITK images. The bowel surrogate must already be on
+    Both inputs are 3D SimpleITK images. The bowel surrogate must already be on
     the CT lattice; segmentation is explicit and outside this function. The
-    retained direction basis already includes the legacy preferred-direction
-    attenuation. Its vectors are directions, not voxel displacements: rotate
-    by image direction, without multiplying by spacing.
+    retained direction basis includes the preferred-direction attenuation from
+    :func:`momo.heuristics.pelvis_anatomy`. Its vectors are directions, not
+    voxel displacements: rotate by image direction, without multiplying by
+    spacing.
     """
-    import copy
     import numpy as np
     import SimpleITK as sitk
 
-    from .legacy.motion_deformation_model_pelvis import MotionDeformationModelPelvis
-    from .legacy.timing import MotionTiming
-
+    if not isinstance(volume, sitk.Image) or not isinstance(surrogate_mask, sitk.Image):
+        raise TypeError('volume and surrogate_mask must be SimpleITK images')
     if volume.GetDimension() != 3 or surrogate_mask.GetDimension() != 3:
         raise ValueError('volume and surrogate must be 3D')
     if volume.GetSize() != surrogate_mask.GetSize() or any(
@@ -78,25 +85,26 @@ def preprocess_pelvis_geometry(volume, surrogate_mask, *, legacy_parameters=None
         for name in ('GetSpacing', 'GetOrigin', 'GetDirection')
     ):
         raise ValueError('surrogate must share the CT physical lattice')
-    if not np.any(sitk.GetArrayViewFromImage(surrogate_mask)):
+    surrogate_array = np.ascontiguousarray(sitk.GetArrayFromImage(surrogate_mask) != 0, dtype=bool)
+    if not np.any(surrogate_array):
         raise ValueError('surrogate mask is empty')
-    parameters = copy.deepcopy(legacy_parameters) if legacy_parameters is not None else (
-        MotionDeformationModelPelvis.ParamsMotionDeformation()
-    )
-    parameters.createDebugOutput = True
-    legacy = MotionDeformationModelPelvis(
-        parameters, MotionTiming(frequency_breathing=20.0),
-    )
-    # This argument affects legacy hard support; the retained geometry below
-    # precedes that amplitude-dependent support, which this model replaces.
-    legacy.computeMotionDeformation(volume, sitk.Cast(surrogate_mask != 0, sitk.sitkUInt8), 5.0)
-    debug = legacy.debugOutput
-    direction = torch.tensor(volume.GetDirection(), dtype=torch.float32).reshape(3, 3)
+
+    target_device = torch.device('cpu') if device is None else torch.device(device)
+    ct = torch.from_numpy(
+        np.ascontiguousarray(sitk.GetArrayFromImage(volume), dtype=np.float32)
+    ).to(device=target_device)
+    surrogate = torch.from_numpy(surrogate_array).to(device=target_device)
+    spacing = volume.GetSpacing()
+    anatomy = pelvis_anatomy(ct, surrogate, spacing, parameters=parameters)
+    direction = torch.tensor(
+        volume.GetDirection(), dtype=torch.float32, device=target_device
+    ).reshape(3, 3)
     return FixedPelvisMotionGeometry(
-        motion_basis=torch.from_numpy(debug.propagated_gradient).float() @ direction.T,
-        surrogate_signed_distance=torch.from_numpy(debug.distance_surrogate),
-        no_deformation_signed_distance=torch.from_numpy(debug.distance_no_deformation),
-        spacing_xyz=torch.tensor(volume.GetSpacing()), direction_lps=direction,
+        motion_basis=anatomy['direction'] @ direction.T,
+        surrogate_signed_distance=anatomy['surrogate_signed_distance'],
+        no_deformation_signed_distance=anatomy['no_deformation_signed_distance'],
+        spacing_xyz=torch.tensor(spacing, dtype=torch.float32, device=target_device),
+        direction_lps=direction,
     )
 
 

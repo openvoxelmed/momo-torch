@@ -1,4 +1,4 @@
-"""Public PyTorch motion API, independent of legacy CUDA preprocessing."""
+"""Public PyTorch differentiable motion API."""
 
 from .differentiable_motion import (
     DifferentiableThoraxAbdomenMotion,

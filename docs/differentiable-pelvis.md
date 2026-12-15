@@ -1,10 +1,12 @@
 # Differentiable pelvis motion
 
 `DifferentiablePelvisMotion` provides the pelvis counterpart of the
-thorax/abdomen model. It reuses the existing pelvis direction propagation,
-bowel surrogate, and no-deformation regions, then optimizes continuous motion
-parameters in PyTorch. Its tensor operations support CPU and CUDA; one-time
-legacy anatomy preprocessing requires SimpleITK and CUDA/CuPy. Install with `python -m pip install ".[sitk,legacy]"` from the checkout.
+thorax/abdomen model. It reuses the shared PyTorch pelvis anatomy preprocessing
+in `momo.heuristics.pelvis_anatomy` (direction propagation, bowel surrogate,
+and no-deformation regions), then optimizes continuous motion parameters in
+PyTorch. Both preprocessing and tensor operations run on CPU and CUDA;
+SimpleITK image preprocessing only requires the `sitk` extra. Install with
+`python -m pip install ".[sitk]"` from the checkout.
 
 ```python
 import torch
@@ -15,15 +17,16 @@ from momo.differentiable import (
 )
 
 # SimpleITK CT and a nonempty bowel surrogate on exactly the same lattice.
+device = "cuda" if torch.cuda.is_available() else "cpu"
 ct = sitk.ReadImage("ct.mha", sitk.sitkFloat32)
 bowel_mask = sitk.ReadImage("bowel_mask.mha")
-reference = torch.from_numpy(sitk.GetArrayFromImage(ct))[None, None].cuda()
-phases = torch.tensor([0.0, 0.25, 0.5, 0.75], device="cuda")
-geometry = preprocess_pelvis_geometry(ct, bowel_mask)
+reference = torch.from_numpy(sitk.GetArrayFromImage(ct))[None, None].to(device)
+phases = torch.tensor([0.0, 0.25, 0.5, 0.75], device=device)
+geometry = preprocess_pelvis_geometry(ct, bowel_mask, device=device)
 model = DifferentiablePelvisMotion(
     geometry, reference_phase=0.5,
     initial=PelvisMotionInitialValues(ap_amplitude_mm=3),
-).cuda()
+).to(device)
 
 forward_fields = model(phases)          # (P,D,H,W,3), world/LPS mm
 moving_volumes = model.warp(reference, phases)  # (P,C,D,H,W)
@@ -40,12 +43,14 @@ no-deformation blend width. Fixed anatomy has zero displacement; a cubic
 smoothstep joins the fixed region to mobile tissue. Anatomical inputs are
 detached once and stored as model buffers.
 
-This is a differentiable reformulation, not bitwise legacy motion. Propagated
-direction components are rotated from image axes to world/LPS without a voxel
-spacing multiplier. The new amplitudes are in physical mm. The legacy hard,
-amplitude-dependent support becomes a separate smooth learnable support. The
-legacy application uses voxel pull displacements; its existing simulation path
-is unchanged. Image grids and field conventions must not be mixed.
+This is a differentiable reformulation of the heuristic pelvis motion model.
+Propagated direction components from `momo.heuristics.pelvis_anatomy` are
+rotated from image axes to world/LPS without a voxel spacing multiplier. The
+model amplitudes are in physical mm, and the heuristic model's hard,
+amplitude-dependent support becomes a separate smooth learnable support. Image
+grids and field conventions must not be mixed.
+
+The preprocessing function defaults to CPU. Pass `parameters=momo.heuristics.PelvisParameters(...)` to customize the anatomy settings. This replaces the former `legacy_parameters` keyword. The CuPy implementation and the `legacy` extra have been removed.
 
 ## Fit motion
 
@@ -57,7 +62,7 @@ For fitting supplied displacement fields, the shared `fit_patient_motion`,
 Pelvis regions are `whole_surrogate`, `shell`, `core`, and `fixed`.
 Checkpoints reject incompatible reference phases or model types.
 
-## Native CUDA validation
+## Historical validation with the original CUDA preprocessing
 
 On the downloaded COBRA2026 Elekta A002 registered CT resampled to 6 mm, the
 existing automatic bowel surrogate and legacy pelvis preprocessing were used
